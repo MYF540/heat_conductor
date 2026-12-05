@@ -5,7 +5,8 @@ Optional inputs, for example from the Vaillant X6 diagnostic interface:
 - relay feedback: the room thermostat input as seen by the boiler (terminals 3-4-5)
 - burner lock: remaining anti-cycling time of the boiler
 - winter mode: heating enabled at the boiler
-- pump: the boiler's heating pump
+- pump: the boiler's heating pump (without it: burner running, 10 minutes of overrun,
+  or the release while the burner state is unknown)
 - boiler flow/return: the boiler's own sensors, to cross-check the pipe sensors
 
 The pipe sensors sit behind the circulation pump, so a constant offset to the boiler
@@ -30,6 +31,8 @@ SUSPECT_DELAY = timedelta(minutes=30)
 # A release that never lights the burner although the water is clearly below target.
 NOT_HEATING_AFTER = timedelta(minutes=30)
 NOT_HEATING_MARGIN = 5.0  # K below the controller's flow setpoint
+# Without a pump sensor the pump is assumed to run this long after the burner went off.
+PUMP_OVERRUN = timedelta(minutes=10)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +67,7 @@ class DiagnosisTracker:
         self._suspect_since: datetime | None = None
         self._release_since: datetime | None = None
         self._burner_in_release = False
+        self._burner_last_on: datetime | None = None
 
     def update(
         self,
@@ -101,8 +105,9 @@ class DiagnosisTracker:
             water=boiler_flow if boiler_flow is not None else pipe_flow,
             flow_setpoint=flow_setpoint,
         )
-        flow_deviation = _diff(pipe_flow, boiler_flow)
-        circulating = pump_on is not False
+        circulating = self._circulating(now, pump_on, burner_on, request_heat)
+        # A stopped pipe cools down while the boiler sensor stays warm: no comparison then.
+        flow_deviation = _diff(pipe_flow, boiler_flow) if circulating else None
         suspect = self._check_flow_offset(now, flow_deviation, circulating)
         return BoilerDiagnosis(
             relay_feedback=relay_feedback,
@@ -119,7 +124,7 @@ class DiagnosisTracker:
             flow_deviation_typical=self.flow_offset
             if self.flow_offset_samples >= OFFSET_MIN_SAMPLES
             else None,
-            return_deviation=_diff(pipe_return, boiler_return),
+            return_deviation=_diff(pipe_return, boiler_return) if circulating else None,
             boiler_spread=_diff(
                 boiler_flow, boiler_return if boiler_return is not None else pipe_return
             )
@@ -127,6 +132,20 @@ class DiagnosisTracker:
             else None,
             flow_sensor_suspect=suspect,
             not_heating=not_heating,
+        )
+
+    def _circulating(
+        self, now: datetime, pump_on: bool | None, burner_on: bool | None, request_heat: bool
+    ) -> bool:
+        """Whether water circulates: the pump if known, else burner, pump overrun, release."""
+        if burner_on:
+            self._burner_last_on = now
+        if pump_on is not None:
+            return pump_on
+        if burner_on is None:
+            return request_heat
+        return burner_on or (
+            self._burner_last_on is not None and now - self._burner_last_on < PUMP_OVERRUN
         )
 
     def _check_not_heating(

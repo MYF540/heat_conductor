@@ -60,6 +60,7 @@ from .inputs import (
 )
 from .params import (
     control_params,
+    curve_advice_params,
     energy_params,
     network_params,
     setpoint_params,
@@ -158,6 +159,7 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
             network_params(self._options),
             shutter_params(self._options),
         )
+        self.engine.curve_advice_settings = curve_advice_params(self._options)
         self.settings = Settings()
         self.changelog: list[dict[str, Any]] = []
         self.watchdog_ok_at: datetime | None = None
@@ -337,6 +339,7 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
             network_params(new),
             shutter_params(new),
         )
+        self.engine.curve_advice_settings = curve_advice_params(new)
         self.hass.async_create_task(self.async_request_refresh())
         return True
 
@@ -539,6 +542,9 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
         self._issues.update(result, now, watchdog_problem)
         self.room_problem_entities = self._problem_entities(snapshot)
         self._issues.update_rooms(result.rooms, self.room_problem_entities, now)
+        self._issues.update_reachability(
+            result.reachability, {room.room_id: room.name for room in result.rooms}
+        )
         self._store.async_delay_save(self._data_to_store, STORAGE_SAVE_DELAY)
         return result
 

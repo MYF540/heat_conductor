@@ -97,6 +97,7 @@ async def test_energy_entities(
 
     power = hass.states.get(_entity_id(hass, "sensor", f"{entry_id}_burner_power"))
     assert float(power.state) == pytest.approx(kwh_per_m3, abs=0.01)
+    assert power.attributes["calibration_factor"] == 1.0  # a meter exists, nothing learned yet
 
     modulation = hass.states.get(_entity_id(hass, "sensor", f"{entry_id}_burner_modulation"))
     assert float(modulation.state) == pytest.approx(kwh_per_m3 / 1.11 / 21 * 100, abs=0.1)

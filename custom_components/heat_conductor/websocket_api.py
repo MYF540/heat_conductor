@@ -15,6 +15,7 @@ import voluptuous as vol
 from .const import ALL_DEFAULTS, DOMAIN
 from .coordinator import HeatConductorCoordinator
 from .core.models import RoomKind
+from .helpers import reachability_advice
 from .params import GROUPS, PARAMS, curve_advice_params, validate
 
 CENTRAL_HISTORY_KEYS = (
@@ -331,8 +332,26 @@ async def ws_learning(
         "sink": coordinator.engine.learner.sink.summary(np_.target_run, np_.default_sink),
         "kpi": coordinator.engine.network.kpi.summary(energy),
     }
+    reach = coordinator.data.reachability if coordinator.data else ()
+    unreachable = [
+        {
+            "room_id": v.room_id,
+            "name": names.get(v.room_id, v.room_id),
+            "short_share": round(v.short_share, 3) if v.short_share is not None else None,
+            "short_deficit": round(v.short_deficit, 2) if v.short_deficit is not None else None,
+            "advice": reachability_advice(v),
+        }
+        for v in reach
+        if v.unreachable
+    ]
     connection.send_result(
-        msg["id"], {**summary, "network": network, "can_edit": connection.user.is_admin}
+        msg["id"],
+        {
+            **summary,
+            "unreachable": unreachable,
+            "network": network,
+            "can_edit": connection.user.is_admin,
+        },
     )
 
 

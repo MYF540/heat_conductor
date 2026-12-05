@@ -16,6 +16,7 @@ from typing import Any
 from .curve_advice import CurveAdvisor
 from .network import SinkLearner
 from .presence import PresenceLearner
+from .reachability import ReachabilityTracker
 from .sleep import NightPattern
 
 SAMPLE_INTERVAL = timedelta(minutes=5)
@@ -513,6 +514,7 @@ class Learner:
         self.presence = PresenceLearner()
         self.night = NightPattern()
         self.curve_advice = CurveAdvisor()
+        self.reachability = ReachabilityTracker()
         self.sink = SinkLearner()
 
     def room(self, room_id: str) -> RoomLearner:
@@ -528,9 +530,11 @@ class Learner:
             self.presence = PresenceLearner()
             self.night = NightPattern()
             self.curve_advice = CurveAdvisor()
+            self.reachability = ReachabilityTracker()
             self.sink = SinkLearner()
         else:
             self.rooms.pop(room_id, None)
+            self.reachability.forget(room_id)
 
     def summary(
         self, names: dict[str, str], *, target_valve: float = 0.85, curve_setting: float = 0.0
@@ -563,6 +567,7 @@ class Learner:
             "presence": self.presence.to_dict(),
             "night": self.night.to_dict(),
             "curve_advice": self.curve_advice.to_dict(),
+            "reachability": self.reachability.to_dict(),
             "sink": self.sink.to_dict(),
         }
 
@@ -581,5 +586,6 @@ class Learner:
         learner.presence = PresenceLearner.from_dict(data.get("presence"))
         learner.night = NightPattern.from_dict(data.get("night"))
         learner.curve_advice = CurveAdvisor.from_dict(data.get("curve_advice"))
+        learner.reachability = ReachabilityTracker.from_dict(data.get("reachability"))
         learner.sink = SinkLearner.from_dict(data.get("sink"))
         return learner

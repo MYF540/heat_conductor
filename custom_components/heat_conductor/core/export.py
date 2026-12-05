@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 import io
 from typing import Any
 
@@ -160,6 +160,21 @@ def resample(
                 follow += 1
         result.append(weighted / valid if valid > 0 else None)
     return result
+
+
+def anchor_start(points: Points, start: datetime, grid_start: datetime) -> Points:
+    """Make the state valid at ``start`` count from the first bucket start.
+
+    The grid begins at ``start`` rounded down, so a state recorded at ``start`` would
+    otherwise be missing in the first bucket (text series would start empty).
+    """
+    if grid_start >= start:
+        return points
+    before = [item for item in points if item[0] <= start]
+    if not before:
+        return points
+    last = max(before, key=lambda item: item[0])
+    return [(grid_start, last[1])] + [item for item in points if item[0] > start]
 
 
 def format_number(value: float, decimal: str = ",") -> str:
@@ -351,3 +366,66 @@ def statistics_to_json(
             ],
         )
     return {"meta": meta, "series": series}
+
+
+# Daily table: (JSON key, sensor key, how a day is condensed, CSV header).
+# "mean": mean of the hourly means; "state": last hourly state of the day (counters that
+# reset at midnight); "last_mean": last hourly mean of the day.
+DAILY_COLUMNS = (
+    ("outdoor_mean", "outdoor_temperature", "mean", "Außentemperatur Mittel [°C]"),
+    ("gas_kwh", "gas_energy_today", "state", "Gas [kWh]"),
+    ("burner_starts", "burner_starts_today", "state", "Brennerstarts"),
+    ("burner_runtime_min", "burner_runtime_today", "state", "Brennerlaufzeit [min]"),
+    ("releases", "boiler_starts_today", "state", "Freigaben"),
+    ("release_minutes", "boiler_runtime_today", "state", "Freigabedauer [min]"),
+    ("longest_release_min", "longest_release_today", "state", "Längste Freigabe [min]"),
+    (
+        "max_burner_starts_per_release",
+        "max_release_burner_starts_today",
+        "state",
+        "Brennerstarts je Freigabe (max)",
+    ),
+    ("condensing_share", "condensing_share_today", "last_mean", "Brennwertanteil [%]"),
+)
+
+
+def daily_days(start: datetime, end: datetime, tz: tzinfo) -> list[date]:
+    """Local calendar days from ``start`` to ``end`` (both inclusive)."""
+    first = start.astimezone(tz).date()
+    last = end.astimezone(tz).date()
+    return [first + timedelta(days=n) for n in range((last - first).days + 1)]
+
+
+def daily_rows(
+    days: list[date], stats: dict[str, list[StatRow]], tz: tzinfo
+) -> list[dict[str, Any]]:
+    """One row per day from hourly statistics keyed by sensor key (missing = ``None``)."""
+    rows = []
+    for day in days:
+        row: dict[str, Any] = {"date": day.isoformat()}
+        for key, sensor, kind, _ in DAILY_COLUMNS:
+            of_day = sorted(
+                (r for r in stats.get(sensor, []) if r.start.astimezone(tz).date() == day),
+                key=lambda r: r.start,
+            )
+            value: float | None = None
+            if kind == "mean":
+                means = [r.mean for r in of_day if r.mean is not None]
+                value = sum(means) / len(means) if means else None
+            else:
+                attr = "state" if kind == "state" else "mean"
+                values = [getattr(r, attr) for r in of_day if getattr(r, attr) is not None]
+                value = values[-1] if values else None
+            row[key] = value
+        rows.append(row)
+    return rows
+
+
+def write_daily_csv(rows: list[dict[str, Any]], delimiter: str = ";", decimal: str = ",") -> str:
+    """Daily table, one row per local day."""
+    out = [["Datum", *(header for *_, header in DAILY_COLUMNS)]]
+    for row in rows:
+        out.append(
+            [str(row["date"]), *(format_cell(row.get(key), decimal) for key, *_ in DAILY_COLUMNS)]
+        )
+    return _render(out, delimiter)

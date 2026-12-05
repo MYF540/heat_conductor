@@ -532,6 +532,18 @@
       "boiler_runtime_today": {
         "name": "Kessel-Freigabedauer heute"
       },
+      "longest_release_today": {
+        "name": "Längste Freigabe heute"
+      },
+      "max_release_burner_starts_today": {
+        "name": "Brennerstarts je Freigabe (max) heute"
+      },
+      "release_share": {
+        "name": "Freigabe-Anteil"
+      },
+      "burner_share": {
+        "name": "Brenner-Anteil"
+      },
       "burner_starts_today": {
         "name": "Brennerstarts heute"
       },
@@ -543,6 +555,9 @@
       },
       "room_demand": {
         "name": "Bedarf"
+      },
+      "room_valve": {
+        "name": "Ventilöffnung"
       },
       "room_temperature": {
         "name": "Temperatur"
@@ -710,9 +725,17 @@
       "title": "{room} wird trotz Heizen nicht warm",
       "description": "Trotz Kesselfreigabe ist die Temperatur seit längerer Zeit nicht gestiegen. Ventil, Thermostat oder Fenster prüfen. Bis dahin löst der Raum keinen Kesselstart mehr aus."
     },
+    "room_target_unreachable": {
+      "title": "{room}: Soll wird nicht erreicht",
+      "description": "Der Raum war in den letzten 7 Tagen an den meisten Tagen bei hohem Bedarf zu kalt (zuletzt etwa {share} % der Heizzeit, im Mittel {deficit} K unter dem Soll). Empfehlung: {advice}. Es wird nichts automatisch geändert."
+    },
     "boiler_not_heating": {
       "title": "Kessel heizt trotz Freigabe nicht",
       "description": "Der Kessel ist seit über 30 Minuten freigegeben, der Brenner hat nicht gezündet und das Wasser liegt deutlich unter dem Vorlauf-Soll. Prüfe den Einbauregler (eigenes Zeitprogramm oder Absenkung), die Betriebsart am Kessel und die Störungsanzeige."
+    },
+    "long_release": {
+      "title": "Kesselfreigabe läuft seit über 6 Stunden",
+      "description": "Die Kesselfreigabe ist seit über 6 Stunden ununterbrochen aktiv. Prüfe die Räume: Der Grund der Entscheidung (Sensor „Entscheidungsgrund“) nennt den Raum, der die Freigabe hält. Vielleicht erreicht er seine Solltemperatur nicht (Ventil, Thermostat, Fenster, zu niedrige Vorlauftemperatur)."
     }
   },
   "services": {
