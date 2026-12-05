@@ -11,7 +11,14 @@ from typing import Any
 
 from .boiler_fsm import BoilerController, BoilerDecision, BoilerInputs
 from .curve_advice import CurveRoomSample
-from .demand import DemandSummary, RoomDemand, RoomInput, evaluate_room, summarize
+from .demand import (
+    PROBLEM_NOT_RESPONDING,
+    DemandSummary,
+    RoomDemand,
+    RoomInput,
+    evaluate_room,
+    summarize,
+)
 from .diagnosis import BoilerDiagnosis, DiagnosisTracker
 from .energy import EnergyParams, EnergySnapshot, EnergyTracker
 from .learning import Learner
@@ -27,6 +34,7 @@ from .network import (
     forecast_room,
 )
 from .outdoor import ExponentialSmoother, OutdoorResult, fuse_outdoor
+from .response import ResponseTracker
 from .setpoint import (
     COMFORT_PERIOD_SOURCES,
     RoomRuntime,
@@ -204,6 +212,7 @@ class HeatingEngine:
         # Not persisted: a restart simply restarts the timers.
         self._deficit_since: dict[str, datetime] = {}
         self._starving: set[str] = set()
+        self.response = ResponseTracker()
 
     # -- parameters and room settings --------------------------------------
 
@@ -410,10 +419,19 @@ class HeatingEngine:
                 )
             )
 
-        rooms = tuple(evaluate_room(room, now, p) for room in room_inputs)
         by_id = {r.room_id: r for r in room_inputs}
+        rooms = tuple(evaluate_room(room, now, p) for room in room_inputs)
+        # The release is on if the controller held it before this step.
+        silent = self.response.update(now, rooms, by_id, self.boiler.is_on, p)
+        rooms = tuple(
+            replace(r, problems=(*r.problems, PROBLEM_NOT_RESPONDING)) if r.room_id in silent else r
+            for r in rooms
+        )
+        persistent = self._track_deficits(now, rooms, by_id)
         demand = replace(
-            summarize(rooms), persistent_deficit=self._track_deficits(now, rooms, by_id)
+            summarize(rooms),
+            persistent_deficit=persistent,
+            holding_rooms=self._holding_rooms(rooms),
         )
 
         # Heat network: forecast every room, then decide whether a start should wait.
@@ -748,6 +766,7 @@ class HeatingEngine:
                 room.kind is RoomKind.REGULATED
                 and room.demand is not None
                 and room.weight > 0
+                and not room.excluded
                 and room.status is not RoomStatus.WINDOW_OPEN
                 and not by_id[room.room_id].solar_active
                 and room.deficit is not None
@@ -767,6 +786,26 @@ class HeatingEngine:
             del self._deficit_since[room_id]
         self._starving &= eligible
         return bool(self._starving)
+
+    def _holding_rooms(self, rooms: tuple[RoomDemand, ...]) -> tuple[str, ...]:
+        """Names of rooms that force or hold a release: large or lasting deficit."""
+        limit = self.params.immediate_start_deficit
+        return tuple(
+            r.name
+            for r in rooms
+            if r.kind is RoomKind.REGULATED
+            and r.demand is not None
+            and r.weight > 0
+            and not r.excluded
+            and (
+                r.room_id in self._starving
+                or (
+                    r.deficit is not None
+                    and r.deficit >= limit
+                    and r.status is not RoomStatus.WINDOW_OPEN
+                )
+            )
+        )
 
     def _next_night(self, now: datetime) -> datetime | None:
         """Start of the next night, from the manual window or the learned night."""

@@ -38,9 +38,12 @@ async def async_setup_entry(
         entities.append(SleepSensor(coordinator))
     async_add_entities(entities)
     for room in coordinator.rooms:
-        if room.kind is not RoomKind.REGULATED:
-            continue
         room_entities: list[BinarySensorEntity] = []
+        if room.device_entities:
+            room_entities.append(RoomProblemSensor(coordinator, room))
+        if room.kind is not RoomKind.REGULATED:
+            async_add_entities(room_entities, config_subentry_id=room.room_id)
+            continue
         if room.usage_entities:
             room_entities.append(RoomInUseSensor(coordinator, room))
         if room.climates:
@@ -98,6 +101,30 @@ class SleepSensor(HeatConductorEntity, BinarySensorEntity):
             "since": sleep.since.isoformat() if sleep.since else None,
             "sleep_sensor": sleep.sensor_sleeping,
         }
+
+
+class RoomProblemSensor(RoomEntity, BinarySensorEntity):
+    """On while a device of the room is unreachable, low on battery or not warming the room."""
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, coordinator: HeatConductorCoordinator, room: RoomConfig) -> None:
+        super().__init__(coordinator, room, "room_problem")
+
+    @property
+    def is_on(self) -> bool | None:
+        """Return whether the room has a device problem."""
+        data = self.room_data
+        return bool(data.problems) if data else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The problems and the unavailable or low-battery entities behind them."""
+        data = self.room_data
+        problems = data.problems if data else ()
+        by_problem = self.coordinator.room_problem_entities.get(self.room.room_id, {})
+        entities = sorted({e for p in problems for e in by_problem.get(p, ())})
+        return {"problems": list(problems), "entities": entities}
 
 
 class RoomInUseSensor(RoomEntity, BinarySensorEntity):

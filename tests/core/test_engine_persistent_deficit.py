@@ -102,3 +102,21 @@ def test_hysteresis_keeps_a_starving_room_starving() -> None:
     # 0.3 K is below the 0.5 K limit but not below half of it: still starving.
     assert engine.evaluate(_snapshot(now, 0.3)).demand.persistent_deficit
     assert not engine.evaluate(_snapshot(now + timedelta(minutes=1), 0.2)).demand.persistent_deficit
+
+
+def test_summary_names_the_rooms_that_hold_the_release() -> None:
+    engine = HeatingEngine(ControlParams())
+    result = engine.evaluate(_snapshot(T0, 1.5))
+    assert result.demand.holding_rooms == ("Kalt",)
+    assert result.decision.reason is Reason.DEFICIT_START
+    assert result.decision.holding_rooms == ("Kalt",)
+    quiet = HeatingEngine(ControlParams()).evaluate(_snapshot(T0, 0.2))
+    assert quiet.demand.holding_rooms == ()
+
+
+def test_starving_room_is_named_below_the_immediate_deficit() -> None:
+    engine = HeatingEngine(ControlParams())
+    minute, result = _run(engine, 60, 0.7)
+    assert minute is not None
+    assert result.decision.reason is Reason.PERSISTENT_DEFICIT
+    assert result.decision.holding_rooms == ("Kalt",)

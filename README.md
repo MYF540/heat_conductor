@@ -116,6 +116,25 @@ Home Assistant neu starten und die Integration wie oben hinzufügen.
 6. **Kessel übernehmen** (Beobachtungsmodus aus): erst nach Einbau des Relais und des
    Watchdogs (siehe unten).
 
+### Geräteüberwachung
+
+HeatConductor prüft je Raum die Thermostate, Ventil-Sensoren und den Raumtemperatur-Sensor
+und braucht dafür keine Einstellung:
+
+| Erkannt | Wirkung | Hinweis (Reparaturen) |
+|---|---|---|
+| **Gerät nicht erreichbar**: eine Entität ist *nicht verfügbar*/*unbekannt*, oder der Ventil-Sensor liefert nichts bzw. nur veraltete Werte | Der Raum löst keinen Kesselstart und keine Freigabe mehr durch sein Defizit aus (kein Sofortstart, kein anhaltendes Defizit, keine Haltegründe). Im gewichteten Gesamtbedarf zählt er weiter. | nach 30 min: *„Küche: Gerät nicht erreichbar“* mit den betroffenen Entitäten |
+| **Batterie schwach**: auf dem Gerät eines Thermostats, Ventils oder Raumsensors meldet eine Batterie-Entität (`device_class: battery`) schwach: Binärsensor *an*, Sensor in % bei höchstens 20 % | keine, der Raum arbeitet normal | nach 10 min: *„Küche: Batterie schwach“* |
+| **Raum wird nicht warm**: Der Raum ist mindestens so weit unter Soll wie beim Sofortstart, die Freigabe ist insgesamt 120 min aktiv, die Temperatur ist aber nicht um mindestens 0,3 K über ihren Tiefstwert gestiegen (Fenster offen und Sonnengewinne zählen nicht) | wie *Gerät nicht erreichbar*; die Markierung verschwindet, sobald der Raum wärmer wird oder das Defizit unter die halbe Sofortstart-Schwelle fällt | sofort: *„Küche wird trotz Heizen nicht warm“* |
+
+Die Hinweise verschwinden, sobald die Ursache behoben ist. Je Raum zeigt der Binärsensor
+*Gerätestörung* (Attribute `problems` und `entities`) den Zustand, das Panel nennt das Problem in
+der Raumliste. Die Batterie-Entitäten werden über die Geräte-Registry gefunden und beim Ändern
+der Registry neu bestimmt.
+
+Parameter (Panel und *Konfigurieren → Regelparameter*): *Max. Freigabezeit ohne Erwärmung*
+(120 min, 0 schaltet die Prüfung ab), *Mindest-Erwärmung* (0,3 K) und *Batterie schwach ab* (20 %).
+
 ### Zeitpläne
 
 Pro Raum einen **Zeitplan-Helfer** anlegen (*Einstellungen → Geräte & Dienste → Helfer →
@@ -306,12 +325,14 @@ HeatConductor entscheidet deshalb über **Beginn und Ende der Freigaben**:
 |---|---|
 | Start-/Stopp-Schwelle, Bestätigungszeit | Freigabe nur bei echtem Bedarf aller Räume |
 | **Anhaltendes Raumdefizit** | Bleibt ein einzelner Raum 45 min lang mindestens 0,5 K unter Soll, startet die Freigabe auch dann, wenn der Gesamtbedarf unter der Start-Schwelle liegt. Beide Werte sind einstellbar, Dauer 0 schaltet die Regel ab. |
+| **Höchstdauer für einen kalten Raum** | Hält nur ein kalter Raum (Sofortstart oder anhaltendes Defizit) die Freigabe, obwohl der Gesamtbedarf unter der Start-Schwelle liegt, endet sie nach 90 min. Danach startet ein einzelner kalter Raum 45 min lang keine neue Freigabe; Bedarf über der Start-Schwelle startet normal. Beide Werte sind einstellbar, Höchstdauer 0 schaltet die Regel ab. Das Panel und der Sensor *Entscheidungsgrund* (Attribut `rooms`) nennen den Raum, der die Freigabe hält. |
+| **Max. Brennerstarts je Freigabe** | Hat der Brenner dreimal innerhalb einer Freigabe gezündet und ist wieder aus, endet die Freigabe, auch wenn ein kalter Raum sie hält (z. B. weil dort der Thermostat ausgefallen ist). Danach gilt dieselbe Pause für einen einzelnen kalten Raum. 0 schaltet den Schutz ab. |
 | Mindest-Freigabedauer, Pause, max. Freigaben pro Stunde | wenige, dafür sinnvolle Freigaben |
 | **Laufenden Brenner nicht abschalten** | Soll die Freigabe enden, während der Brenner brennt, wird das Ende des Brennerlaufs abgewartet (höchstens 30 min). Ein abgebrochener Brennerlauf kostet einen Start ohne Nutzen. |
 | **Nach dem Brennerlauf bei geringem Bedarf beenden** | Endet ein Brennerlauf und liegt der Bedarf unter der Start-Schwelle, endet auch die Freigabe. Sonst zündet der Kessel nach seiner Sperrzeit für einen Rest-Bedarf erneut. |
 | **Kessel heizt trotz Freigabe nicht** | 30 min freigegeben, Brenner nie gezündet, Wasser deutlich unter dem Vorlauf-Soll → Hinweis, z. B. wenn der Einbauregler noch ein eigenes Zeitprogramm mit Absenkung fährt |
 
-Die brennerbewussten Regeln brauchen einen Brenner-Sensor (z. B. X6 *Flamme*) oder den Gaszähler
+Die brennerbewussten Regeln (auch die Begrenzung der Brennerstarts je Freigabe) brauchen einen Brenner-Sensor (z. B. X6 *Flamme*) oder den Gaszähler
 und wirken nur, wenn HeatConductor das Relais wirklich schaltet (nicht im Beobachtungsmodus).
 Im Panel zeigt die Übersicht die Brennerstarts der laufenden Freigabe.
 
@@ -462,6 +483,7 @@ Parameter: `dataset` (`series`, `learning`, `changelog`), `format` (`csv`, `json
 | Gradtagzahl gestern, Energie je Gradtag gestern | witterungsbereinigter Verbrauch |
 | je Raum: Thermostat, Solltemperatur, Komfort-/Eco-Temperatur | Raumsteuerung |
 | je Raum: Bedarf, Temperatur, Status | Attribute: Soll, Defizit, Ventil, Gewichtung |
+| je Raum: Gerätestörung | Gerät nicht erreichbar, Batterie schwach oder Raum wird nicht warm (Attribute: Probleme, Entitäten) |
 | je Raum: Nutzungserkennung, Raum genutzt | nur bei konfigurierten Geräten zur Nutzungserkennung |
 | Vorausschauend heizen | an = Räume ohne Zeitplan-Helfer heizen nach erwarteter und tatsächlicher Anwesenheit |
 | Wärmeverbund | an = Freigaben heizen weitere Räume mit und nutzen die Restwärme |

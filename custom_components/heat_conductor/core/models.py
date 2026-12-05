@@ -66,6 +66,10 @@ class Reason(StrEnum):
     BURNER_FINISHING = "burner_finishing"
     BURNER_CYCLE_DONE = "burner_cycle_done"
     BUNDLING = "bundling"
+    COLD_ROOM_HOLDS = "cold_room_holds"
+    BURNER_SHORT_CYCLING = "burner_short_cycling"
+    DEFICIT_RELEASE_LIMIT = "deficit_release_limit"
+    WAITING_DEFICIT_PAUSE = "waiting_deficit_pause"
 
 
 class RoomStatus(StrEnum):
@@ -109,6 +113,18 @@ class ControlParams:
     # for this long. A time of 0 switches the feature off.
     persistent_deficit: float = 0.5
     persistent_deficit_time: timedelta = timedelta(minutes=45)
+    # A release held only by a cold room ends after this long (0 = off); starts that
+    # rest on such a room alone then wait for the pause.
+    max_deficit_release: timedelta = timedelta(minutes=90)
+    deficit_release_pause: timedelta = timedelta(minutes=45)
+    # Burner starts within one release before it is ended (0 = off).
+    max_burner_starts_per_release: int = 3
+    # A cold room that does not warm up by this much while the boiler is released for
+    # this long counts as not responding (0 = off).
+    no_response_time: timedelta = timedelta(minutes=120)
+    no_response_rise: float = 0.3
+    # Battery sensors in percent at or below this value count as low.
+    battery_low_threshold: float = 20.0
     deficit_full_scale: float = 1.0
     valve_noise: float = 0.05
     min_run: timedelta = timedelta(minutes=20)

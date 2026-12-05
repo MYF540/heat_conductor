@@ -26,6 +26,7 @@ from homeassistant.core import (
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -43,13 +44,20 @@ from .const import (
     WATCHDOG_INTERVAL,
 )
 from .core.energy import EnergyParams
-from .core.engine import EngineResult, HeatingEngine
+from .core.engine import EngineResult, EngineSnapshot, HeatingEngine
 from .core.models import ControlParams, OperatingMode
 from .core.setpoint import SetpointParams, TrvCommand
 from .core.shutters import ForecastPoint, ShutterCommand
 from .core.sleep import SleepParams
 from .helpers import IssueTracker, async_fetch_forecast, async_send_heartbeat, control_now
-from .inputs import ControlState, EntityConfig, InputReader, RoomConfig, build_snapshot
+from .inputs import (
+    ControlState,
+    EntityConfig,
+    InputReader,
+    RoomConfig,
+    battery_entities,
+    build_snapshot,
+)
 from .params import (
     control_params,
     energy_params,
@@ -166,6 +174,10 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
         self._last_command_at: datetime | None = None
         self._last_heartbeat: datetime | None = None
         self._last_forecast: datetime | None = None
+        # Battery entities on the rooms' devices; refreshed when the registries change.
+        self._batteries: dict[str, tuple[str, ...]] = {}
+        # Per room id: entity ids behind each problem of the latest evaluation.
+        self.room_problem_entities: dict[str, dict[str, tuple[str, ...]]] = {}
         self._trv_lock = asyncio.Lock()
         self._cover_lock = asyncio.Lock()
 
@@ -208,8 +220,13 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
 
     @property
     def tracked_entities(self) -> set[str]:
-        """All input entities."""
-        return self.entities.tracked_entities
+        """All input entities, including the batteries of the rooms' devices."""
+        return self.entities.tracked_entities | {e for b in self._batteries.values() for e in b}
+
+    @property
+    def room_batteries(self) -> dict[str, tuple[str, ...]]:
+        """Battery entities per room id."""
+        return self._batteries
 
     @property
     def options(self) -> dict[str, Any]:
@@ -252,16 +269,47 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
         self.settings.restore(stored.get("settings", {}))
         self.engine.restore(stored.get("engine", {}))
         self.changelog = list(stored.get("changelog", []))[-CHANGELOG_MAX_ENTRIES:]
+        self._batteries = battery_entities(self.hass, self.entities)
 
     @callback
     def async_start_tracking(self) -> CALLBACK_TYPE:
         """Re-evaluate whenever an input entity changes."""
 
+        unsub_states: CALLBACK_TYPE | None = None
+
         @callback
         def _changed(event: Event[EventStateChangedData]) -> None:
             self.hass.async_create_task(self.async_request_refresh())
 
-        return async_track_state_change_event(self.hass, sorted(self.tracked_entities), _changed)
+        @callback
+        def _subscribe() -> None:
+            nonlocal unsub_states
+            if unsub_states is not None:
+                unsub_states()
+            unsub_states = async_track_state_change_event(
+                self.hass, sorted(self.tracked_entities), _changed
+            )
+
+        @callback
+        def _registry_changed(event: Event[Any]) -> None:
+            batteries = battery_entities(self.hass, self.entities)
+            if batteries != self._batteries:
+                self._batteries = batteries
+                _subscribe()
+                self.hass.async_create_task(self.async_request_refresh())
+
+        _subscribe()
+        unsub_registry = self.hass.bus.async_listen(
+            er.EVENT_ENTITY_REGISTRY_UPDATED, _registry_changed
+        )
+
+        @callback
+        def _stop() -> None:
+            unsub_registry()
+            if unsub_states is not None:
+                unsub_states()
+
+        return _stop
 
     async def async_persist_now(self) -> None:
         """Write state to storage immediately and clear repair issues."""
@@ -455,7 +503,12 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
                 shutter_control_enabled=self.settings.shutter_control_enabled,
             )
             snapshot = build_snapshot(
-                self.entities, InputReader(self.hass.states.get), now, control
+                self.entities,
+                InputReader(self.hass.states.get),
+                now,
+                control,
+                self._batteries,
+                self.params.battery_low_threshold,
             )
             result = self.engine.evaluate(snapshot)
         except Exception as err:
@@ -484,8 +537,22 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
             and not self.watchdog_connected(now)
         )
         self._issues.update(result, now, watchdog_problem)
+        self.room_problem_entities = self._problem_entities(snapshot)
+        self._issues.update_rooms(result.rooms, self.room_problem_entities, now)
         self._store.async_delay_save(self._data_to_store, STORAGE_SAVE_DELAY)
         return result
+
+    def _problem_entities(self, snapshot: EngineSnapshot) -> dict[str, dict[str, tuple[str, ...]]]:
+        """Entity ids that explain the device problems of each room."""
+        valves = {room.room_id: room.valves for room in self.rooms}
+        return {
+            room.room_id: {
+                # A stale valve has no unavailable entity of its own: name the valves.
+                "device_unavailable": room.devices_unavailable or valves.get(room.room_id, ()),
+                "battery_low": room.battery_low,
+            }
+            for room in snapshot.rooms
+        }
 
     async def _apply_relay(
         self, result: EngineResult, relay_on: bool | None, now: datetime

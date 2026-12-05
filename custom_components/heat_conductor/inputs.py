@@ -7,13 +7,14 @@ not keep last_reported.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from homeassistant.components.climate import ATTR_CURRENT_TEMPERATURE, HVACMode
 from homeassistant.components.cover import ATTR_CURRENT_POSITION
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import (
     ATTR_TEMPERATURE,
@@ -36,7 +37,8 @@ from homeassistant.const import (
     UnitOfVolume,
     UnitOfVolumeFlowRate,
 )
-from homeassistant.core import State
+from homeassistant.core import HomeAssistant, State
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
@@ -143,6 +145,15 @@ class RoomConfig:
             curve_reference=bool(data.get(CONF_CURVE_REFERENCE, True)),
             covers=tuple(data.get(CONF_COVERS, [])),
             facade_azimuth=_to_float(data.get(CONF_FACADE_AZIMUTH)),
+        )
+
+    @property
+    def device_entities(self) -> tuple[str, ...]:
+        """Climates, valves and the room sensor: the devices that heat or measure."""
+        return (
+            *self.climates,
+            *self.valves,
+            *([self.room_temperature] if self.room_temperature else []),
         )
 
     @property
@@ -347,6 +358,18 @@ class InputReader:
             return False
         return None
 
+    def battery_low(self, entity_id: str, threshold: float) -> bool:
+        """Whether a battery entity reports low (binary: on; sensor in %: at or below)."""
+        state = self.state(entity_id)
+        if state is None:
+            return False
+        if entity_id.startswith("binary_sensor."):
+            return state.state == STATE_ON
+        if state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) != PERCENTAGE:
+            return False
+        value = _to_float(state.state)
+        return value is not None and value <= threshold
+
     def weather_temperature(self, entity_id: str) -> Reading:
         """Current temperature of a weather entity in °C."""
         state = self.state(entity_id)
@@ -418,8 +441,40 @@ class InputReader:
         return on, (next_event if not on else None), (next_event if on else None)
 
 
+def battery_entities(hass: HomeAssistant, config: EntityConfig) -> dict[str, tuple[str, ...]]:
+    """Battery entities on the devices of each room's climates, valves and room sensor.
+
+    Keyed by room id; rooms without any are left out.
+    """
+    entities = er.async_get(hass)
+    result: dict[str, tuple[str, ...]] = {}
+    for room in config.rooms:
+        found: set[str] = set()
+        device_ids = {
+            entry.device_id
+            for entity_id in room.device_entities
+            if (entry := entities.async_get(entity_id)) is not None and entry.device_id
+        }
+        for device_id in device_ids:
+            for entry in er.async_entries_for_device(entities, device_id):
+                if (
+                    entry.domain in ("binary_sensor", "sensor")
+                    and (entry.device_class or entry.original_device_class)
+                    == SensorDeviceClass.BATTERY
+                ):
+                    found.add(entry.entity_id)
+        if found:
+            result[room.room_id] = tuple(sorted(found))
+    return result
+
+
 def build_snapshot(
-    config: EntityConfig, reader: InputReader, now: datetime, control: ControlState
+    config: EntityConfig,
+    reader: InputReader,
+    now: datetime,
+    control: ControlState,
+    batteries: Mapping[str, tuple[str, ...]] | None = None,
+    battery_threshold: float = 20.0,
 ) -> EngineSnapshot:
     """Assemble all inputs of one evaluation."""
     rooms: list[RoomInput] = []
@@ -442,6 +497,14 @@ def build_snapshot(
                 targets=tuple(_target(reader, s) for s in climate_states),
                 valves=tuple(reader.valve(e) for e in room.valves),
                 windows_open=tuple(reader.binary(e) for e in room.windows),
+                devices_unavailable=tuple(
+                    e for e in room.device_entities if reader.state(e) is None
+                ),
+                battery_low=tuple(
+                    e
+                    for e in (batteries or {}).get(room.room_id, ())
+                    if reader.battery_low(e, battery_threshold)
+                ),
             )
         )
         if room.covers:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import logging
@@ -17,7 +18,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import SpeedConverter
 
-from .const import DOMAIN, ISSUE_DELAY
+from .const import DOMAIN, ISSUE_DELAY, ROOM_ISSUE_DELAYS
+from .core.demand import RoomDemand
 from .core.engine import EngineResult
 from .core.models import BoilerState, Reason
 from .core.shutters import ForecastPoint
@@ -123,6 +125,8 @@ class IssueTracker:
     hass: HomeAssistant
     since: dict[str, datetime] = field(default_factory=dict)
     active: set[str] = field(default_factory=set)
+    # Placeholders of the raised room issues, to refresh a changed entity list.
+    room_texts: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def update(self, result: EngineResult, now: datetime, watchdog_problem: bool) -> None:
         """Create or delete issues according to the latest result."""
@@ -154,9 +158,52 @@ class IssueTracker:
                 )
                 self.active.add(issue_id)
 
+    def update_rooms(
+        self,
+        rooms: tuple[RoomDemand, ...],
+        entities: Mapping[str, Mapping[str, tuple[str, ...]]],
+        now: datetime,
+    ) -> None:
+        """Create or delete the per-room device issues.
+
+        ``entities`` maps a room id to the entity ids behind each problem.
+        """
+        wanted: dict[str, tuple[str, dict[str, str]]] = {}
+        for room in rooms:
+            for problem in room.problems:
+                ids = entities.get(room.room_id, {}).get(problem, ())
+                wanted[f"room_{problem}_{room.room_id}"] = (
+                    problem,
+                    {"room": room.name, "entities": ", ".join(ids)},
+                )
+        for issue_id in [i for i in self.since if i.startswith("room_") and i not in wanted]:
+            del self.since[issue_id]
+        for issue_id in [i for i in self.active if i.startswith("room_") and i not in wanted]:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            self.active.discard(issue_id)
+            self.room_texts.pop(issue_id, None)
+        for issue_id, (problem, placeholders) in wanted.items():
+            started = self.since.setdefault(issue_id, now)
+            if now - started < ROOM_ISSUE_DELAYS[problem]:
+                continue
+            if issue_id in self.active and self.room_texts.get(issue_id) == placeholders:
+                continue
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=f"room_{problem}",
+                translation_placeholders=placeholders,
+            )
+            self.active.add(issue_id)
+            self.room_texts[issue_id] = placeholders
+
     def clear(self) -> None:
         """Remove all issues (on unload)."""
         for issue_id in list(self.active):
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
         self.active.clear()
         self.since.clear()
+        self.room_texts.clear()

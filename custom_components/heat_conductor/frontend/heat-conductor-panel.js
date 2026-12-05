@@ -315,10 +315,16 @@ const PARAM_TEXT = {
     stop_threshold: ["Stopp-Schwelle (Gesamtbedarf)", "Unter diesem Bedarf endet die Freigabe.", "Freigabe endet früher."],
     immediate_start_deficit: ["Sofortstart ab Raumdefizit", "Liegt ein Raum so weit unter Soll, startet der Kessel ohne Bestätigung.", "Seltener Sofortstarts, einzelne kalte Räume warten länger."],
     persistent_deficit: ["Start bei anhaltendem Raumdefizit", "Ein einzelner Raum, der so weit unter Soll bleibt, startet den Kessel nach der eingestellten Dauer.", "Seltener Starts durch einzelne kühle Räume."],
+    max_deficit_release: ["Max. Freigabedauer für einen kalten Raum", "Hält nur ein kalter Raum die Freigabe, obwohl der Gesamtbedarf unter der Start-Schwelle liegt, endet sie nach dieser Dauer. 0 schaltet die Begrenzung aus.", "Weniger lange Läufe für einen einzelnen Raum; der Raum bleibt länger kalt."],
+    deficit_release_pause: ["Pause nach Freigabe für kalten Raum", "So lange startet ein einzelner kalter Raum nach der Höchstdauer keine neue Freigabe. Bedarf über der Start-Schwelle ist nicht betroffen.", "Weniger Starts für einen Raum; der Raum wartet länger."],
     persistent_deficit_time: ["Dauer bis zum Start bei anhaltendem Defizit", "So lange muss das Defizit ohne Unterbrechung anhalten. 0 schaltet die Funktion aus.", "Einzelne kalte Räume warten länger auf Wärme."],
+    no_response_time: ["Max. Freigabezeit ohne Erwärmung", "Wird ein kalter Raum trotz Freigabe so lange nicht wärmer, gilt er als nicht heizend und löst keinen Kesselstart mehr aus. 0 schaltet die Prüfung aus.", "Ein defektes Gerät hält den Kessel nicht mehr an; ein träger Raum wird früher ausgeschlossen."],
+    no_response_rise: ["Mindest-Erwärmung", "So viel muss die Temperatur seit dem Tiefstwert steigen, damit der Raum als heizend gilt.", "Größerer Wert: Räume werden eher als nicht heizend erkannt."],
+    battery_low_threshold: ["Batterie schwach ab", "Batteriesensoren in Prozent an den Geräten der Thermostate, Ventile und Raumsensoren melden darunter eine schwache Batterie.", "Höherer Wert: frühere Warnung."],
     deficit_full_scale: ["Defizit für 100 % Raumbedarf", "Umrechnung Temperaturdefizit in Raumbedarf.", "Defizite wirken schwächer, die Ventilöffnung dominiert."],
     min_run: ["Mindest-Freigabedauer", "Kürzeste Dauer einer Freigabe. Das Relais gibt den Kessel nur frei; Brenner, Modulation und Sperrzeit regelt der Kessel selbst.", "Weniger Freigaben, mögliche Überschwinger der Raumtemperatur."],
     min_pause: ["Mindestpause zwischen Freigaben", "Kürzeste Pause zwischen zwei Freigaben.", "Weniger Freigaben, längere Wartezeit bei neuem Bedarf."],
+    max_burner_starts_per_release: ["Max. Brennerstarts je Freigabe", "Zündet der Brenner so oft innerhalb einer Freigabe und ist wieder aus, endet die Freigabe (Schutz vor Takten). 0 schaltet die Funktion aus. Braucht einen Brenner-Sensor oder den Gaszähler.", "Weniger Brennertakten; ein kalter Raum kann länger warten."],
     max_starts_per_hour: ["Max. Freigaben pro Stunde", "Harte Obergrenze für Freigaben. Die Brennerstarts innerhalb einer Freigabe begrenzt der Kessel mit seiner Sperrzeit.", "Mehr Flexibilität, mehr Brennerstarts."],
     finish_burner_cycle: ["Laufenden Brenner nicht abschalten", "Soll die Freigabe enden, während der Brenner brennt, wird das Ende des Brennerlaufs abgewartet. Ein abgebrochener Brennerlauf kostet einen Start ohne Nutzen.", null],
     finish_timeout: ["Höchstens so lange warten", "Längste Wartezeit auf das Ende des Brennerlaufs.", "Brennerläufe werden auch bei langem Nachheizen zu Ende geführt."],
@@ -390,10 +396,16 @@ const PARAM_TEXT = {
     stop_threshold: ["Stop threshold (total demand)", "Below this demand the release ends.", "The release ends earlier."],
     immediate_start_deficit: ["Immediate start at room deficit", "A room this far below target starts the boiler without confirmation.", "Fewer immediate starts, single cold rooms wait longer."],
     persistent_deficit: ["Start at persistent room deficit", "A single room staying this far below target starts the boiler after the set time.", "Fewer starts caused by a single cool room."],
+    max_deficit_release: ["Max release time for a cold room", "If only a cold room holds the release while total demand is below the start threshold, the release ends after this time. 0 switches the limit off.", "Fewer long runs for a single room; that room stays cold longer."],
+    deficit_release_pause: ["Pause after release for a cold room", "For this long a single cold room cannot start a new release after the maximum time. Demand above the start threshold is not affected.", "Fewer starts for one room; it waits longer."],
     persistent_deficit_time: ["Time until start at persistent deficit", "How long the deficit must last without interruption. 0 switches the feature off.", "Single cold rooms wait longer for heat."],
+    no_response_time: ["Max release time without warming", "If a cold room does not get warmer for this long despite the release, it counts as not responding and no longer triggers a boiler start. 0 switches the check off.", "A broken device no longer holds the boiler; a sluggish room is excluded sooner."],
+    no_response_rise: ["Minimum warming", "The temperature must rise this much above its lowest value for the room to count as heating.", "Larger value: rooms are flagged as not heating more readily."],
+    battery_low_threshold: ["Battery low at or below", "Battery sensors in percent on the devices of thermostats, valves and room sensors report a low battery at or below this value.", "Higher value: earlier warning."],
     deficit_full_scale: ["Deficit for 100 % room demand", "Conversion from temperature deficit to room demand.", "Deficits count less, valve opening dominates."],
     min_run: ["Minimum release time", "Shortest duration of a release. The relay only releases the boiler; burner, modulation and anti-cycling lock are up to the boiler.", "Fewer releases, possible temperature overshoot."],
     min_pause: ["Minimum pause between releases", "Shortest pause between two releases.", "Fewer releases, longer wait for new demand."],
+    max_burner_starts_per_release: ["Max burner starts per release", "If the burner has fired this often within one release and is off again, the release ends (short-cycle protection). 0 switches it off. Needs a burner sensor or gas meter.", "Less burner cycling; a cold room may wait longer."],
     max_starts_per_hour: ["Max releases per hour", "Hard limit for releases. Burner starts within a release are limited by the boiler's own lock time.", "More flexibility, more burner starts."],
     finish_burner_cycle: ["Do not cut a running burner", "If the release should end while the burner fires, the end of the burner cycle is awaited. A cut burner run costs a start without benefit.", null],
     finish_timeout: ["Wait at most", "Longest wait for the burner cycle to end.", "Burner cycles are finished even when they run long."],
@@ -483,6 +495,8 @@ const REASON_TEXT = {
     persistent_deficit: "Raum anhaltend zu kalt",
     demand_satisfied: "Bedarf gedeckt", residual_heat: "Alle Räume über Soll",
     burner_finishing: "Brennerlauf wird zu Ende geführt", burner_cycle_done: "Brennerlauf beendet, Bedarf gering",
+    cold_room_holds: "Kalter Raum hält Freigabe", burner_short_cycling: "Brenner taktet – Freigabe beendet",
+    deficit_release_limit: "Höchstdauer für kalten Raum erreicht", waiting_deficit_pause: "Pause nach langer Freigabe für kalten Raum",
     bundling: "Start gebündelt, wartet auf weiteren Raum",
   },
   en: {
@@ -495,6 +509,8 @@ const REASON_TEXT = {
     persistent_deficit: "Room persistently too cold",
     demand_satisfied: "Demand satisfied", residual_heat: "All rooms above target",
     burner_finishing: "Letting the burner cycle finish", burner_cycle_done: "Burner cycle done, demand low",
+    cold_room_holds: "Cold room holds release", burner_short_cycling: "Burner short-cycling, release ended",
+    deficit_release_limit: "Maximum time for a cold room reached", waiting_deficit_pause: "Pause after long release for a cold room",
     bundling: "Start bundled, waiting for another room",
   },
 };
@@ -540,6 +556,11 @@ const SHUTTER_TEXT = {
 const ROOM_STATUS_TEXT = {
   de: { ok: "OK", degraded: "Teilweise Daten", stale: "Keine Daten", window_open: "Fenster offen", monitor_only: "Nur überwacht" },
   en: { ok: "OK", degraded: "Partial data", stale: "No data", window_open: "Window open", monitor_only: "Monitor only" },
+};
+
+const ROOM_PROBLEM_TEXT = {
+  de: { device_unavailable: "Gerät nicht erreichbar", battery_low: "Batterie schwach", not_responding: "wird nicht warm" },
+  en: { device_unavailable: "Device unavailable", battery_low: "Battery low", not_responding: "not warming up" },
 };
 
 const COLORS = ["#ff5722", "#1e88e5", "#43a047", "#8e24aa", "#fdd835", "#00897b", "#6d4c41"];
@@ -1162,7 +1183,7 @@ class HeatConductorPanel extends HTMLElement {
         ${usageCell(r)}
         ${coHeatCell(r)}
         ${shutterCell(r)}
-        <td>${esc(ROOM_STATUS_TEXT[lang][r.status] || r.status || "–")}</td>
+        <td>${esc(ROOM_STATUS_TEXT[lang][r.status] || r.status || "–")}${(r.problems || []).map((k) => `<div class="muted">${esc(ROOM_PROBLEM_TEXT[lang][k] || k)}</div>`).join("")}</td>
       </tr>`).join("");
 
     return `
@@ -1170,7 +1191,7 @@ class HeatConductorPanel extends HTMLElement {
         <div class="card">
           <div class="card-head"><h2>${this.t("boiler")}</h2><button data-action="refresh">${this.t("refresh")}</button></div>
           ${machine}
-          <div class="reason">${this.t("reason")}: <b>${esc(REASON_TEXT[lang][d.reason] || d.reason)}</b> · ${this.t("requestHeat")}: <b>${d.request_heat ? this.t("yes") : this.t("no")}</b></div>
+          <div class="reason">${this.t("reason")}: <b>${esc(REASON_TEXT[lang][d.reason] || d.reason)}${d.holding_rooms && d.holding_rooms.length ? ` (${esc(d.holding_rooms.join(", "))})` : ""}</b> · ${this.t("requestHeat")}: <b>${d.request_heat ? this.t("yes") : this.t("no")}</b></div>
           ${this._boilerWarnings(s)}
           ${gauge}
         </div>

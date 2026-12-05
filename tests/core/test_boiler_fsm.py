@@ -329,7 +329,7 @@ def test_persistent_deficit_ignores_burner_cycle_end() -> None:
     step(1, starving, True, True)
     # The burner cycle is over and the demand is below the start threshold.
     held = step(30, starving, True, False)
-    assert held.reason is Reason.DEMAND_CONTINUES
+    assert held.reason is Reason.COLD_ROOM_HOLDS
     done = step(31, demand(0.17, max_deficit=0.3), True, False)
     assert done.reason is Reason.BURNER_CYCLE_DONE
 
@@ -359,3 +359,148 @@ def test_min_runtime_counts_real_time_across_a_clock_change() -> None:
     stopped = fsm.step(inputs(datetime(2026, 10, 25, 2, 0, tzinfo=cet), demand(0.0)))
     assert stopped.reason is Reason.DEMAND_SATISFIED
     assert not stopped.request_heat
+
+
+# -- short-cycle guard and limits for a release held by a cold room -------------
+
+COLD = demand(0.2, max_deficit=3.0, holding_rooms=("Küche",))
+
+
+def _drive(fsm: BoilerController, m: float, summary: DemandSummary, burner: bool | None):
+    """One step with the actuator active; the relay follows the controller."""
+    base = inputs(minutes(m), summary, actuator=True, relay=fsm.is_on)
+    decision = fsm.step(replace(base, burner_on=burner))
+    fsm.note_command(decision.request_heat)
+    return decision
+
+
+def test_short_cycling_ends_a_release_held_by_a_cold_room() -> None:
+    fsm = BoilerController(PARAMS)
+    assert _drive(fsm, 0, COLD, False).reason is Reason.DEFICIT_START
+    ended = None
+    for cycle in range(4):
+        start = 1 + cycle * 14
+        for minute in range(start, start + 4):
+            assert _drive(fsm, minute, COLD, True).request_heat
+        decision = _drive(fsm, start + 4, COLD, False)
+        if not decision.request_heat:
+            ended = decision
+            break
+        assert fsm.release_burner_starts == cycle + 1
+        assert decision.reason is not Reason.BURNER_SHORT_CYCLING
+        for minute in range(start + 5, start + 14):
+            _drive(fsm, minute, COLD, False)
+    # Burner start 3 is over and the burner is off: the release ends there.
+    assert ended is not None
+    assert ended.reason is Reason.BURNER_SHORT_CYCLING
+    assert fsm.release_burner_starts == 0  # reset by the stop
+    assert fsm.is_on is False
+
+
+def test_short_cycling_applies_above_the_start_threshold_too() -> None:
+    fsm = BoilerController(PARAMS)
+    high = demand(0.5, max_deficit=0.0)
+    _drive(fsm, 0, high, False)
+    _drive(fsm, 5, high, False)
+    assert fsm.is_on
+    for k in range(3):
+        _drive(fsm, 25 + k * 10, high, True)
+        decision = _drive(fsm, 28 + k * 10, high, False)
+    assert decision.reason is Reason.BURNER_SHORT_CYCLING
+
+
+def test_short_cycling_waits_for_min_run() -> None:
+    fsm = BoilerController(replace(PARAMS, min_run=timedelta(minutes=60)))
+    _drive(fsm, 0, COLD, False)
+    for k in range(3):
+        _drive(fsm, 1 + k * 3, COLD, True)
+        decision = _drive(fsm, 2 + k * 3, COLD, False)
+    assert decision.reason is Reason.MIN_RUNTIME
+    assert decision.request_heat
+
+
+def test_deficit_release_limit_and_pause_without_burner_sensor() -> None:
+    fsm = BoilerController(PARAMS)
+    assert _drive(fsm, 0, COLD, None).reason is Reason.DEFICIT_START
+    assert _drive(fsm, 89, COLD, None).reason is Reason.DEMAND_CONTINUES
+    ended = _drive(fsm, 90, COLD, None)
+    assert ended.reason is Reason.DEFICIT_RELEASE_LIMIT
+    assert ended.holding_rooms == ("Küche",)
+    assert not ended.request_heat
+    # min_pause (15 min) is over, the cold-room pause (45 min) is not.
+    waiting = _drive(fsm, 110, COLD, None)
+    assert waiting.state is BoilerState.OFF
+    assert waiting.reason is Reason.WAITING_DEFICIT_PAUSE
+    assert waiting.remaining == timedelta(minutes=25)
+    assert _drive(fsm, 134, COLD, None).reason is Reason.WAITING_DEFICIT_PAUSE
+    assert _drive(fsm, 135, COLD, None).reason is Reason.DEFICIT_START
+
+
+def test_deficit_pause_does_not_block_a_normal_demand_start() -> None:
+    fsm = BoilerController(PARAMS)
+    _drive(fsm, 0, COLD, None)
+    assert _drive(fsm, 90, COLD, None).reason is Reason.DEFICIT_RELEASE_LIMIT
+    high = demand(0.5, max_deficit=0.2)
+    assert _drive(fsm, 91, high, None).reason is Reason.WAITING_CONFIRMATION
+    assert _drive(fsm, 96, high, None).reason is Reason.WAITING_MIN_PAUSE
+    started = _drive(fsm, 105, high, None)
+    assert started.reason is Reason.DEMAND_START
+    assert started.request_heat
+
+
+def test_limit_does_not_end_a_release_with_enough_demand() -> None:
+    fsm = BoilerController(PARAMS)
+    high = demand(0.4, max_deficit=3.0)
+    _drive(fsm, 0, high, None)
+    assert _drive(fsm, 200, high, None).reason is Reason.DEMAND_CONTINUES
+
+
+def test_cold_room_holds_names_the_room() -> None:
+    fsm = BoilerController(PARAMS)
+    _drive(fsm, 0, demand(0.05, max_deficit=3.0, holding_rooms=("Küche",)), None)
+    held = _drive(fsm, 30, demand(0.05, max_deficit=3.0, holding_rooms=("Küche",)), None)
+    assert held.reason is Reason.COLD_ROOM_HOLDS
+    assert held.holding_rooms == ("Küche",)
+    assert held.request_heat
+    # A plain continuing release carries no rooms.
+    other = BoilerController(PARAMS)
+    _drive(other, 0, demand(0.5, max_deficit=0.0), None)
+    _drive(other, 5, demand(0.5, max_deficit=0.0), None)
+    assert _drive(other, 30, demand(0.5), None).holding_rooms == ()
+
+
+def test_zero_disables_the_new_protections() -> None:
+    params = replace(
+        PARAMS,
+        max_burner_starts_per_release=0,
+        max_deficit_release=timedelta(0),
+    )
+    fsm = BoilerController(params)
+    _drive(fsm, 0, COLD, False)
+    for k in range(6):
+        _drive(fsm, 1 + k * 14, COLD, True)
+        decision = _drive(fsm, 5 + k * 14, COLD, False)
+        assert decision.request_heat
+    assert _drive(fsm, 600, COLD, None).request_heat
+
+
+def test_zero_pause_allows_an_immediate_restart() -> None:
+    fsm = BoilerController(replace(PARAMS, deficit_release_pause=timedelta(0)))
+    _drive(fsm, 0, COLD, None)
+    assert _drive(fsm, 90, COLD, None).reason is Reason.DEFICIT_RELEASE_LIMIT
+    assert _drive(fsm, 105, COLD, None).reason is Reason.DEFICIT_START
+
+
+def test_deficit_pause_survives_a_restart_and_old_dicts_load() -> None:
+    fsm = BoilerController(PARAMS)
+    _drive(fsm, 0, COLD, None)
+    _drive(fsm, 90, COLD, None)
+    data = fsm.to_dict()
+    assert data["deficit_pause_until"] is not None
+    restored = BoilerController(PARAMS)
+    restored.restore(data)
+    assert _drive(restored, 110, COLD, None).reason is Reason.WAITING_DEFICIT_PAUSE
+    old = {k: v for k, v in data.items() if k != "deficit_pause_until"}
+    legacy = BoilerController(PARAMS)
+    legacy.restore(old)
+    assert _drive(legacy, 110, COLD, None).reason is Reason.DEFICIT_START

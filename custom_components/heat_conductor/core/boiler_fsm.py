@@ -25,6 +25,14 @@ from .demand import DemandSummary
 from .models import BoilerState, ControlParams, OperatingMode, Reason
 
 HOUR = timedelta(hours=1)
+_HOLDING_REASONS = frozenset(
+    {
+        Reason.COLD_ROOM_HOLDS,
+        Reason.DEFICIT_START,
+        Reason.PERSISTENT_DEFICIT,
+        Reason.DEFICIT_RELEASE_LIMIT,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +64,8 @@ class BoilerDecision:
     remaining: timedelta | None
     starts_last_hour: int
     release_burner_starts: int = 0
+    # Rooms that hold or force the release (cold room reasons only).
+    holding_rooms: tuple[str, ...] = ()
 
 
 class BoilerController:
@@ -81,6 +91,9 @@ class BoilerController:
         self._last_burner: bool | None = None
         self._burner_firing = False
         self._finish_since: datetime | None = None
+        # Starts that rest on a cold room alone wait until then.
+        self._deficit_pause_until: datetime | None = None
+        self._holding: tuple[str, ...] = ()
 
     # -- persistence -------------------------------------------------------
 
@@ -92,6 +105,7 @@ class BoilerController:
             "off_since": _iso(self.off_since),
             "starts": [s.isoformat() for s in self.starts],
             "follows_relay": self.follows_relay,
+            "deficit_pause_until": _iso(self._deficit_pause_until),
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -101,6 +115,7 @@ class BoilerController:
         self.off_since = _parse(data.get("off_since"))
         self.starts = deque(s for s in map(_parse, data.get("starts", [])) if s is not None)
         self.follows_relay = bool(data.get("follows_relay", False))
+        self._deficit_pause_until = _parse(data.get("deficit_pause_until"))
 
     # -- commands ----------------------------------------------------------
 
@@ -119,6 +134,7 @@ class BoilerController:
         while self.starts and now - self.starts[0] >= HOUR:
             self.starts.popleft()
         self._track_burner(inp)
+        self._holding = inp.demand.holding_rooms
 
         if not inp.automation_enabled:
             self._last_relay = None
@@ -192,6 +208,15 @@ class BoilerController:
         if self.is_on:
             self._demand_since = None
             if (
+                p.max_burner_starts_per_release > 0
+                and inp.actuator_active
+                and inp.burner_on is False
+                and self.release_burner_starts >= p.max_burner_starts_per_release
+            ):
+                # The boiler keeps firing for a small demand: end the release, whatever
+                # holds it (a cold room or a demand above the start threshold).
+                return self._end_with_pause(now, Reason.BURNER_SHORT_CYCLING)
+            if (
                 p.residual_heat_stop
                 and demand.max_deficit is not None
                 and demand.max_deficit <= -p.residual_heat_margin
@@ -199,26 +224,43 @@ class BoilerController:
             ):
                 # Every room is above its target: let the stored heat do the rest.
                 return self._stop(now, BoilerState.OFF, Reason.RESIDUAL_HEAT)
-            if total <= p.stop_threshold and not immediate:
-                return self._stop(now, BoilerState.OFF, Reason.DEMAND_SATISFIED)
-            if (
+            demand_over = total <= p.stop_threshold
+            cycle_done = (
                 p.end_after_burner_cycle
                 and self._burner_seen
                 and inp.actuator_active
                 and inp.burner_on is False
                 and total < p.start_threshold
-                and not immediate
+            )
+            if not immediate:
+                if demand_over:
+                    return self._stop(now, BoilerState.OFF, Reason.DEMAND_SATISFIED)
+                if cycle_done:
+                    # The boiler finished a burner cycle and would fire again after its
+                    # lock time for a demand that would not start a new release.
+                    return self._stop(now, BoilerState.OFF, Reason.BURNER_CYCLE_DONE)
+            elif (
+                p.max_deficit_release > timedelta(0)
+                and total < p.start_threshold
+                and self.on_since is not None
+                and now - self.on_since >= p.max_deficit_release
             ):
-                # The boiler finished a burner cycle and would fire again after its lock
-                # time for a demand that would not start a new release.
-                return self._stop(now, BoilerState.OFF, Reason.BURNER_CYCLE_DONE)
+                return self._end_with_pause(now, Reason.DEFICIT_RELEASE_LIMIT)
             self._finish_since = None
+            if immediate and (demand_over or cycle_done):
+                return self._decide(BoilerState.HEATING, Reason.COLD_ROOM_HOLDS)
             return self._decide(BoilerState.HEATING, Reason.DEMAND_CONTINUES)
 
         if total < p.start_threshold:
             self._demand_since = None
             if not immediate:
                 return self._decide(BoilerState.OFF, Reason.NO_DEMAND)
+            if self._deficit_pause_until is not None and now < self._deficit_pause_until:
+                return self._decide(
+                    BoilerState.OFF,
+                    Reason.WAITING_DEFICIT_PAUSE,
+                    remaining=self._deficit_pause_until - now,
+                )
         elif self._demand_since is None:
             self._demand_since = now
 
@@ -326,6 +368,13 @@ class BoilerController:
             self._switch(False, now)
         return self._decide(state, reason)
 
+    def _end_with_pause(self, now: datetime, reason: Reason) -> BoilerDecision:
+        """End a release for a cold room's sake and block restarts that rest on it alone."""
+        decision = self._stop(now, BoilerState.OFF, reason)
+        if not self.is_on and self.params.deficit_release_pause > timedelta(0):
+            self._deficit_pause_until = now + self.params.deficit_release_pause
+        return decision
+
     def _switch(self, on: bool, now: datetime) -> None:
         if on == self.is_on:
             return
@@ -357,6 +406,7 @@ class BoilerController:
             remaining=remaining,
             starts_last_hour=len(self.starts),
             release_burner_starts=self.release_burner_starts,
+            holding_rooms=self._holding if reason in _HOLDING_REASONS else (),
         )
 
 
