@@ -30,6 +30,8 @@ def room(
     targets: tuple[Reading, ...] = (),
     valves: tuple[Reading, ...] = (),
     windows_open: tuple[bool | None, ...] = (),
+    devices_unavailable: tuple[str, ...] = (),
+    battery_low: tuple[str, ...] = (),
 ) -> RoomInput:
     """Build a room input."""
     return RoomInput(
@@ -42,6 +44,8 @@ def room(
         targets=targets,
         valves=valves,
         windows_open=windows_open,
+        devices_unavailable=devices_unavailable,
+        battery_low=battery_low,
     )
 
 
@@ -51,6 +55,7 @@ def demand(
     max_deficit: float | None = 0.0,
     min_temperature: float | None = 20.0,
     persistent_deficit: bool = False,
+    holding_rooms: tuple[str, ...] = (),
 ) -> DemandSummary:
     """Build a demand summary."""
     return DemandSummary(
@@ -61,4 +66,5 @@ def demand(
         rooms_regulated=1,
         top_rooms=(),
         persistent_deficit=persistent_deficit,
+        holding_rooms=holding_rooms,
     )

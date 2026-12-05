@@ -63,6 +63,7 @@ def _reason_attributes(result: EngineResult) -> dict[str, Any]:
         "starts_last_hour": decision.starts_last_hour,
         "top_rooms": list(result.demand.top_rooms),
         "max_deficit": _round(result.demand.max_deficit),
+        "rooms": list(decision.holding_rooms),
     }
 
 

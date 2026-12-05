@@ -118,10 +118,19 @@
           "immediate_start_deficit": "Immediate start at room deficit",
           "persistent_deficit": "Start at persistent room deficit",
           "persistent_deficit_time": "Time until start at persistent deficit",
+          "max_deficit_release": "Max release time for a cold room",
+          "deficit_release_pause": "Pause after release for a cold room",
+          "no_response_time": "Max release time without warming",
+          "no_response_rise": "Minimum warming",
+          "battery_low_threshold": "Battery low at or below",
           "deficit_full_scale": "Deficit for 100 % room demand",
           "min_run": "Minimum release time",
           "min_pause": "Minimum pause between releases",
           "max_starts_per_hour": "Maximum releases per hour",
+          "no_response_time": "If a cold room does not get warmer for this long despite the release, it counts as not responding and no longer triggers a boiler start. 0 switches the check off.",
+          "no_response_rise": "The temperature must rise this much above its lowest value for the room to count as heating.",
+          "battery_low_threshold": "Battery sensors in percent (on the devices of thermostats, valves and room sensors) report a low battery at or below this value.",
+          "max_burner_starts_per_release": "Max burner starts per release",
           "heating_limit": "Heating limit (smoothed outdoor temperature)",
           "frost_limit": "Frost protection room temperature",
           "max_flow_temperature": "Maximum flow temperature",
@@ -138,6 +147,9 @@
           "immediate_start_deficit": "A room this far below its target starts the boiler without confirmation.",
           "persistent_deficit": "A single room this far below its target starts the boiler once the deficit has lasted the set time without interruption.",
           "persistent_deficit_time": "How long the deficit must last before the boiler starts. 0 switches the start at persistent deficit off.",
+          "max_deficit_release": "If only a cold room holds the release while total demand is below the start threshold, the release ends after this time. 0 switches the limit off.",
+          "deficit_release_pause": "For this long a single cold room cannot start a new release after the maximum time. Demand above the start threshold is not affected.",
+          "max_burner_starts_per_release": "If the burner has fired this often within one release and is off again, the release ends. 0 switches the protection off. Needs a burner sensor or gas meter.",
           "heating_limit": "Above this smoothed outdoor temperature the boiler stays off (except in comfort mode and for frost protection).",
           "min_run": "The relay only releases the boiler. Within the release the boiler controls itself: heating curve, modulation, its own anti-cycling lock.",
           "finish_burner_cycle": "If the release should end while the burner is firing, HeatConductor waits for the burner cycle to end. Needs a burner sensor or the gas meter.",
@@ -437,6 +449,9 @@
       "sleep": {
         "name": "Sleeping"
       },
+      "room_problem": {
+        "name": "Device problem"
+      },
       "co_heating_active": {
         "name": "Co-heated"
       }
@@ -498,7 +513,11 @@
           "residual_heat": "All rooms above target",
           "burner_finishing": "Letting the burner cycle finish",
           "burner_cycle_done": "Burner cycle done, demand low",
-          "bundling": "Start bundled, waiting for another room"
+          "bundling": "Start bundled, waiting for another room",
+          "cold_room_holds": "Cold room holds release",
+          "burner_short_cycling": "Burner short-cycling, release ended",
+          "deficit_release_limit": "Maximum time for a cold room reached",
+          "waiting_deficit_pause": "Pause after long release for a cold room"
         }
       },
       "outdoor_temperature": {
@@ -678,6 +697,18 @@
     "boiler_summer_mode": {
       "title": "Boiler is in summer mode",
       "description": "HeatConductor requests heat, but the boiler has heating switched off. Set the boiler or its built-in controller to winter mode."
+    },
+    "room_device_unavailable": {
+      "title": "{room}: device unavailable",
+      "description": "The entities {entities} report no values. Until then the room does not count as too cold for a boiler start. Check the battery and the radio connection."
+    },
+    "room_battery_low": {
+      "title": "{room}: battery low",
+      "description": "Replace the battery of {entities} soon."
+    },
+    "room_not_responding": {
+      "title": "{room} does not warm up despite heating",
+      "description": "The temperature has not risen for a long time despite the boiler release. Check the valve, thermostat or window. Until then the room no longer triggers a boiler start."
     },
     "boiler_not_heating": {
       "title": "Boiler does not heat despite the release",

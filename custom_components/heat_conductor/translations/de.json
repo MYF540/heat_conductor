@@ -118,10 +118,19 @@
           "immediate_start_deficit": "Sofortstart ab Raumdefizit",
           "persistent_deficit": "Start bei anhaltendem Raumdefizit",
           "persistent_deficit_time": "Dauer bis zum Start bei anhaltendem Defizit",
+          "max_deficit_release": "Max. Freigabedauer für einen kalten Raum",
+          "deficit_release_pause": "Pause nach Freigabe für kalten Raum",
+          "no_response_time": "Max. Freigabezeit ohne Erwärmung",
+          "no_response_rise": "Mindest-Erwärmung",
+          "battery_low_threshold": "Batterie schwach ab",
           "deficit_full_scale": "Defizit für 100 % Raumbedarf",
           "min_run": "Mindest-Freigabedauer",
           "min_pause": "Mindestpause zwischen Freigaben",
           "max_starts_per_hour": "Maximale Freigaben pro Stunde",
+          "no_response_time": "Wird ein kalter Raum trotz Freigabe so lange nicht wärmer, gilt er als nicht heizend und löst keinen Kesselstart mehr aus. 0 schaltet die Prüfung aus.",
+          "no_response_rise": "So viel muss die Temperatur seit dem Tiefstwert steigen, damit der Raum als heizend gilt.",
+          "battery_low_threshold": "Batteriesensoren in Prozent (Geräte der Thermostate, Ventile und Raumsensoren) melden darunter eine schwache Batterie.",
+          "max_burner_starts_per_release": "Max. Brennerstarts je Freigabe",
           "heating_limit": "Heizgrenze (geglättete Außentemperatur)",
           "frost_limit": "Frostschutz-Raumtemperatur",
           "max_flow_temperature": "Maximale Vorlauftemperatur",
@@ -138,6 +147,9 @@
           "immediate_start_deficit": "Liegt ein Raum so weit unter seinem Sollwert, startet der Kessel ohne Bestätigungszeit.",
           "persistent_deficit": "Ein einzelner Raum, der so weit unter seinem Sollwert liegt, startet den Kessel, sobald das Defizit die eingestellte Dauer ohne Unterbrechung anhält.",
           "persistent_deficit_time": "So lange muss das Defizit anhalten, bevor der Kessel startet. 0 schaltet den Start bei anhaltendem Defizit aus.",
+          "max_deficit_release": "Hält nur ein kalter Raum die Freigabe, obwohl der Gesamtbedarf unter der Start-Schwelle liegt, endet sie nach dieser Dauer. 0 schaltet die Begrenzung aus.",
+          "deficit_release_pause": "So lange startet ein einzelner kalter Raum nach der Höchstdauer keine neue Freigabe. Bedarf über der Start-Schwelle ist nicht betroffen.",
+          "max_burner_starts_per_release": "Hat der Brenner so oft innerhalb einer Freigabe gezündet und ist wieder aus, endet die Freigabe. 0 schaltet den Schutz aus. Braucht einen Brenner-Sensor oder den Gaszähler.",
           "heating_limit": "Über dieser geglätteten Außentemperatur bleibt der Kessel aus (außer im Komfort-Modus und bei Frostschutz).",
           "min_run": "Das Relais gibt den Kessel nur frei. Innerhalb der Freigabe regelt der Kessel selbst: Heizkurve, Modulation, eigene Sperrzeit.",
           "finish_burner_cycle": "Soll die Freigabe enden, während der Brenner noch brennt, wartet HeatConductor das Ende des Brennerlaufs ab. Braucht einen Brenner-Sensor oder den Gaszähler.",
@@ -437,6 +449,9 @@
       "sleep": {
         "name": "Schlafen"
       },
+      "room_problem": {
+        "name": "Gerätestörung"
+      },
       "co_heating_active": {
         "name": "Wird mitgeheizt"
       }
@@ -498,7 +513,11 @@
           "residual_heat": "Alle Räume über Soll",
           "burner_finishing": "Brennerlauf wird zu Ende geführt",
           "burner_cycle_done": "Brennerlauf beendet, Bedarf gering",
-          "bundling": "Start gebündelt, wartet auf weiteren Raum"
+          "bundling": "Start gebündelt, wartet auf weiteren Raum",
+          "cold_room_holds": "Kalter Raum hält Freigabe",
+          "burner_short_cycling": "Brenner taktet – Freigabe beendet",
+          "deficit_release_limit": "Höchstdauer für kalten Raum erreicht",
+          "waiting_deficit_pause": "Pause nach langer Freigabe für kalten Raum"
         }
       },
       "outdoor_temperature": {
@@ -678,6 +697,18 @@
     "boiler_summer_mode": {
       "title": "Kessel steht auf Sommerbetrieb",
       "description": "HeatConductor fordert Wärme an, der Kessel hat den Heizbetrieb aber abgeschaltet. Stelle den Kessel oder den Einbauregler auf Winterbetrieb."
+    },
+    "room_device_unavailable": {
+      "title": "{room}: Gerät nicht erreichbar",
+      "description": "Die Entitäten {entities} liefern keine Werte. Solange zählt der Raum nicht als zu kalt für den Kesselstart. Batterie und Funkverbindung prüfen."
+    },
+    "room_battery_low": {
+      "title": "{room}: Batterie schwach",
+      "description": "Batterie von {entities} bald wechseln."
+    },
+    "room_not_responding": {
+      "title": "{room} wird trotz Heizen nicht warm",
+      "description": "Trotz Kesselfreigabe ist die Temperatur seit längerer Zeit nicht gestiegen. Ventil, Thermostat oder Fenster prüfen. Bis dahin löst der Raum keinen Kesselstart mehr aus."
     },
     "boiler_not_heating": {
       "title": "Kessel heizt trotz Freigabe nicht",
