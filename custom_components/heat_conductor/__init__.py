@@ -9,6 +9,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN
 from .coordinator import HeatConductorConfigEntry, HeatConductorCoordinator
+from .export import async_register_export_view
 from .panel import async_register_panel, async_remove_panel
 from .services import async_setup_services
 from .websocket_api import async_setup_websocket_api
@@ -30,6 +31,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register services and the WebSocket API once."""
     async_setup_services(hass)
     async_setup_websocket_api(hass)
+    async_register_export_view(hass)
     return True
 
 
@@ -43,6 +45,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HeatConductorConfigEntry
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async_register_export_view(hass)  # the HTTP server may only exist by now
     await async_register_panel(hass)
     return True
 
