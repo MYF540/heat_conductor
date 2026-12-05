@@ -46,6 +46,13 @@ Lernfunktionen und nachvollziehbaren Entscheidungen im eigenen Panel.
 
 **Energie und Analyse**
 - Gasverbrauch in m³ und kWh (Energie-Dashboard), Brennerleistung, Modulation
+- **Kalibrierung am Gaszähler:** Die Brennerleistung wird aus dem momentanen Gasdurchfluss
+  berechnet und fällt dabei oft zu hoch aus (Messfenster, kurze Brennerläufe). Ist ein Gaszähler
+  eingerichtet, vergleicht HeatConductor täglich die aufsummierte Leistung mit der Zählerenergie
+  und führt einen geglätteten Faktor (0,5 bis 1,5, Gewicht 0,3 je Tag, nur Tage mit mindestens
+  5 kWh Zählerenergie), der auf *Brennerleistung* und *Brennermodulation* wirkt. Er steht als
+  Attribut `calibration_factor` am Sensor *Brennerleistung*. Ohne Gaszähler gibt es keine
+  Kalibrierung (Faktor 1).
 - Brennwertnutzung, Spreizung, Starts und Laufzeiten
 - Gradtagzahl (VDI 3807) und Energie je Gradtag
 
@@ -284,6 +291,27 @@ gelernte und die empfohlene Kurve, die Änderung je Bereich und – mit der eing
   Regler anpassen und danach an der gelernten Kurve prüfen. HeatConductor verstellt den Regler
   nicht selbst.
 
+### Hinweis „Soll nicht erreichbar"
+
+Ist ein Raum über Tage hinweg trotz hohem Bedarf zu kalt, endet die Freigabe oft, bevor er warm
+ist (gewichteter Mittelwert aller Räume). HeatConductor zählt dafür je Raum und Tag die
+**Heizminuten** (bekanntes Soll über 16 °C und bekannte Temperatur, Fenster zu, Raum nicht wegen
+eines Geräteproblems ausgeschlossen, kein Urlaubs-, Aus- oder Frostschutz-Betrieb) und davon die
+Minuten, in denen der Raum **0,5 K oder mehr zu kalt** war bei einem **Raumbedarf ab 80 %**.
+
+- Der Raum wird markiert, wenn das an mindestens **5 der letzten 7 abgeschlossenen Tage** auf
+  mindestens 40 % der Heizminuten zutraf. Tage mit weniger als 6 h Heizzeit zählen weder dafür
+  noch dagegen. Trifft es nicht mehr zu, verschwindet der Hinweis von selbst.
+- Es erscheint eine **Reparatur-Meldung** „Soll wird nicht erreicht" mit Anteil, mittlerem
+  Defizit und einer Empfehlung, außerdem die Attribute `target_unreachable`, `short_share_7d` und
+  `short_deficit` am Sensor *Raumbedarf* sowie eine Tabelle im Panel unter *Lernen*.
+- Die Empfehlung ist die erste passende: **Heizkurve anheben**, wenn die Heizkurven-Empfehlung
+  (siehe oben) gerade eine höhere Kurve nahelegt; sonst **Gewichtung des Raums auf 2 erhöhen**,
+  wenn sie höchstens 1 beträgt; sonst **Komforttemperatur senken** um das mittlere Defizit
+  (auf 0,5 K gerundet).
+- **Nichts wird automatisch geändert.** Der Hinweis ist nur eine Empfehlung, die du selbst
+  umsetzt.
+
 ### Rückmeldungen vom Kessel (z. B. Vaillant X6)
 
 Alle Felder sind optional unter *Zentrale Entitäten*. Mit
@@ -308,8 +336,20 @@ der Rohrfühler länger als 30 min mehr als 5 K davon abweicht – etwa bei eine
 *Spreizung am Kessel* rechnet mit dem Kesselvorlauf und dem Rücklauf-Rohrfühler, falls der Kessel
 keinen eigenen Rücklauffühler hat; die bisherige *Spreizung* bleibt die der beiden Rohrfühler.
 
+*Vorlauf-Abweichung*, *Rücklauf-Abweichung* und *Spreizung am Kessel* gibt es nur, solange Wasser
+umläuft, denn bei stehender Pumpe kühlt das Rohr aus, während der Kesselfühler warm bleibt.
+Ohne Pumpen-Sensor gilt: Brenner an, 10 min Pumpennachlauf nach dem Brennerende, oder die Freigabe
+läuft, solange der Brennerzustand unbekannt ist. Sonst sind die Sensoren *unbekannt*, und die
+Abweichung wird auch nicht gelernt.
+
 Relais-Rückmeldung, Sommerbetrieb und „Kessel heizt trotz Freigabe nicht“ erscheinen als
 Störung und nach 5 min als Reparaturhinweis.
+
+**Sehr lange Freigabe:** Läuft eine einzelne Freigabe länger als 6 Stunden, erscheint der
+Reparaturhinweis (Warnung) „Kesselfreigabe läuft seit über 6 Stunden“, bis sie endet. Der Sensor
+*Entscheidungsgrund* (Attribut `rooms`) nennt den Raum, der sie hält; dort Ventil, Thermostat und
+Fenster prüfen. Die Sensoren *Längste Freigabe heute* und *Brennerstarts je Freigabe (max) heute*
+zeigen solche Freigaben auch dann, wenn sie am Vortag begonnen haben.
 
 ### Wie HeatConductor den Kessel steuert
 
@@ -446,11 +486,27 @@ herunterladen:
   bei Zählern Stand/Summe). Das gilt nur für Werte mit Messwert-Charakter, also nicht für
   Kesselstatus oder Entscheidungsgrund. Grenzen: Rohdaten bis 31 Tage, Stundenwerte bis 366 Tage
   am Stück.
-- **Weitere Daten:** Lernverlauf (Tageswerte je Raum) und Änderungsprotokoll der Parameter.
+- **Weitere Daten:** Lernverlauf (Tageswerte je Raum), Änderungsprotokoll der Parameter und
+  **Tageswerte**.
+  - *Tageswerte* (CSV oder JSON) haben eine Zeile je lokalem Tag im gewählten Zeitraum (bis
+    366 Tage): Außentemperatur (Mittel), Gas in kWh, Brennerstarts und -laufzeit, Freigaben,
+    Freigabedauer, längste Freigabe, max. Brennerstarts je Freigabe und Brennwertanteil. Sie
+    stammen aus der Langzeitstatistik der `*_heute`-Sensoren (letzter Stundenwert des Tages),
+    der heutige Tag ist daher unvollständig; fehlende Werte (z. B. ohne Gaszähler) bleiben leer.
+- **Start der Zeitreihe:** Hat der Recorder für einen Wert im Zeitraum keinen Zustand mehr (er
+  hat sich länger nicht geändert, z. B. Solltemperatur oder Urlaub), gilt sein aktueller Zustand
+  ab dem Beginn, sofern er sich seitdem nicht geändert hat. Sonst dient bei Messwerten der letzte
+  Statistik-Mittelwert vor dem Beginn. Auch die erste Zeile enthält den Wert zu Intervallbeginn.
+- **Metadaten:** Das JSON jedes Datensatzes enthält unter `meta` die Version der Integration
+  (`version`) und alle aktuellen Parameter inklusive Standardwerten (`params`). Die CSV-Dateien
+  bleiben reine Tabellen.
+- **Mehr Langzeitstatistik:** *Ventilöffnung* je Raum sowie *Freigabe-Anteil* und *Brenner-Anteil*
+  (0 oder 100 %, der Stundenmittelwert ist der Zeitanteil) sind Messwert-Sensoren und stehen
+  damit auch in den Stundenwerten; Ein/Aus-Zustände und Texte haben keine Langzeitstatistik.
 
 Der Download läuft über `GET /api/heat_conductor/export` (mit Home-Assistant-Token, nur Admins),
-Parameter: `dataset` (`series`, `learning`, `changelog`), `format` (`csv`, `json`), `start`,
-`end`, `series` (kommagetrennt), `interval` (300, 900, 3600), `source` (`auto`, `states`,
+Parameter: `dataset` (`series`, `learning`, `changelog`, `daily`), `format` (`csv`, `json`), `start`,
+`end` (auch für `daily`), `series` (kommagetrennt), `interval` (300, 900, 3600), `source` (`auto`, `states`,
 `statistics`), optional `delimiter` und `decimal`.
 
 ## Dienste
@@ -477,12 +533,15 @@ Parameter: `dataset` (`series`, `learning`, `changelog`), `format` (`csv`, `json
 | Vorlauf-Abweichung zum Kessel, Spreizung am Kessel | Rohrfühler gegen Kesselfühler (nur mit Kessel-Vorlauf) |
 | Gesamtbedarf | gewichteter Bedarf aller geregelten Räume |
 | Außentemperatur (geglättet, Tagesmittel, Vorhersage 12 h) | Grundlage für Heizgrenze und Vorausschau |
-| Kessel-/Brennerstarts und -laufzeit heute, Spreizung | Takt-Kontrolle |
+| Kessel-/Brennerstarts und -laufzeit heute, Spreizung | Takt-Kontrolle. *Kessel-Freigaben heute* zählt eine Freigabe, die um Mitternacht noch läuft, auch für den neuen Tag |
+| Längste Freigabe heute, Brennerstarts je Freigabe (max) heute | längste Freigabe (in min, eine laufende zählt ab ihrem echten Beginn, auch vom Vortag) und höchste Zahl der Brennerstarts in einer Freigabe; Zähler ab Mitternacht |
+| Freigabe-Anteil, Brenner-Anteil | 0 oder 100 %, für die Langzeitstatistik (Stundenmittel = Zeitanteil) |
 | Gasverbrauch, Gasenergie (gesamt/heute/gestern) | m³ bzw. kWh |
-| Brennerleistung, Brennermodulation, Brennwertnutzung, Brennwertanteil | Kesselanalyse |
+| Brennerleistung, Brennermodulation, Brennwertnutzung, Brennwertanteil | Kesselanalyse (Leistung und Modulation mit Zähler-Kalibrierung, Attribut `calibration_factor`) |
 | Gradtagzahl gestern, Energie je Gradtag gestern | witterungsbereinigter Verbrauch |
 | je Raum: Thermostat, Solltemperatur, Komfort-/Eco-Temperatur | Raumsteuerung |
 | je Raum: Bedarf, Temperatur, Status | Attribute: Soll, Defizit, Ventil, Gewichtung |
+| je Raum: Ventilöffnung | Mittel der Ventilwerte in %, mit Langzeitstatistik |
 | je Raum: Gerätestörung | Gerät nicht erreichbar, Batterie schwach oder Raum wird nicht warm (Attribute: Probleme, Entitäten) |
 | je Raum: Nutzungserkennung, Raum genutzt | nur bei konfigurierten Geräten zur Nutzungserkennung |
 | Vorausschauend heizen | an = Räume ohne Zeitplan-Helfer heizen nach erwarteter und tatsächlicher Anwesenheit |

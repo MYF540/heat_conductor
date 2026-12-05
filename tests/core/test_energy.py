@@ -174,3 +174,93 @@ def test_persistence_roundtrip() -> None:
     # Consumption while Home Assistant was down is still counted.
     snap = step(restored, at(60), meter=52.0, use_meter=True)
     assert snap.gas_volume == pytest.approx(2.0)
+
+
+# -- calibration against the meter ---------------------------------------------
+
+
+def _run_days(
+    tracker: EnergyTracker,
+    days: int,
+    *,
+    meter_m3h: float | None,
+    flow_m3h: float = 1.0,
+    start: float = 0.0,
+    meter0: float = 1000.0,
+) -> tuple[EnergySnapshot, float]:
+    """One update per minute; the flow sensor reports ``flow_m3h``, the meter advances."""
+    snap = step(tracker, at(start), meter=meter0, use_meter=meter_m3h is not None, flow=flow_m3h)
+    meter = meter0
+    for minute in range(1, days * 1440 + 1):
+        if meter_m3h is not None:
+            meter += meter_m3h / 60
+        snap = step(
+            tracker,
+            at(start + minute),
+            meter=meter,
+            use_meter=meter_m3h is not None,
+            flow=flow_m3h,
+            use_flow=True,
+        )
+    return snap, meter
+
+
+def test_calibration_applies_the_smoothed_meter_ratio() -> None:
+    tracker = EnergyTracker(PARAMS)
+    snap, _ = _run_days(tracker, 1, meter_m3h=0.7)  # 06:00 to 06:00, crossing one midnight
+    # One finished day: 1 + 0.3 * (0.7 - 1)
+    assert tracker.calibration_factor == pytest.approx(0.91, abs=0.005)
+    assert snap.calibration_factor == tracker.calibration_factor
+    assert snap.burner_power == pytest.approx(KWH_PER_M3 * tracker.calibration_factor)
+    assert snap.burner_modulation == pytest.approx(
+        KWH_PER_M3 * tracker.calibration_factor / 1.11 / 21.0 * 100
+    )
+
+
+def test_calibration_converges_to_the_meter_ratio() -> None:
+    tracker = EnergyTracker(PARAMS)
+    _run_days(tracker, 14, meter_m3h=0.7)
+    assert tracker.calibration_factor == pytest.approx(0.7, abs=0.01)
+
+
+@pytest.mark.parametrize(("meter_m3h", "limit"), [(0.2, 0.5), (3.0, 1.5)])
+def test_calibration_is_clamped(meter_m3h: float, limit: float) -> None:
+    tracker = EnergyTracker(PARAMS)
+    _run_days(tracker, 8, meter_m3h=meter_m3h)
+    assert tracker.calibration_factor == limit
+
+
+def test_calibration_needs_a_meter() -> None:
+    tracker = EnergyTracker(PARAMS)
+    snap, _ = _run_days(tracker, 3, meter_m3h=None)
+    assert tracker.calibration_factor == 1.0
+    assert snap.calibration_factor is None
+    assert snap.burner_power == pytest.approx(KWH_PER_M3)
+
+
+def test_calibration_ignores_days_with_little_meter_energy() -> None:
+    tracker = EnergyTracker(PARAMS)
+    _run_days(tracker, 3, meter_m3h=0.015)  # 0.36 m³ = 3.9 kWh per day, below the limit
+    assert tracker.calibration_factor == 1.0
+
+
+def test_calibration_is_not_applied_after_the_meter_is_removed() -> None:
+    tracker = EnergyTracker(PARAMS)
+    _run_days(tracker, 3, meter_m3h=0.7)
+    assert tracker.calibration_factor < 1.0
+    snap = step(tracker, at(3 * 1440 + 5), flow=1.0, use_flow=True)
+    assert snap.burner_power == pytest.approx(KWH_PER_M3)
+
+
+def test_calibration_is_persisted() -> None:
+    tracker = EnergyTracker(PARAMS)
+    _run_days(tracker, 3, meter_m3h=0.7)
+    data = tracker.to_dict()
+    restored = EnergyTracker(PARAMS)
+    restored.restore(data)
+    assert restored.calibration_factor == tracker.calibration_factor
+    assert restored.calibration_raw_today == tracker.calibration_raw_today
+    restored.restore({"calibration_factor": 9.0})
+    assert restored.calibration_factor == 1.5  # clamped
+    restored.restore({})
+    assert restored.calibration_factor == 1.0

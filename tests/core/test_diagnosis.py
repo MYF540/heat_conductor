@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
 from custom_components.heat_conductor.core.diagnosis import RELAY_FEEDBACK_DELAY, DiagnosisTracker
 
 from .helpers import T0
@@ -128,3 +130,69 @@ def test_learned_offset_survives_a_restart() -> None:
     restored.restore(tracker.to_dict())
     assert restored.flow_offset == tracker.flow_offset
     assert restored.flow_offset_samples == tracker.flow_offset_samples
+
+
+# -- circulation -------------------------------------------------------------------
+
+
+def _temps(tracker: DiagnosisTracker, now, **kwargs):  # type: ignore[no-untyped-def]
+    return _update(
+        tracker,
+        now,
+        pipe_flow=40.0,
+        boiler_flow=47.0,
+        pipe_return=35.0,
+        boiler_return=37.0,
+        **kwargs,
+    )
+
+
+def test_deviations_follow_a_known_pump() -> None:
+    tracker = DiagnosisTracker()
+    running = _temps(tracker, T0, pump_on=True, burner_on=False)
+    assert running.flow_deviation == -7.0
+    assert running.return_deviation == -2.0
+    assert running.boiler_spread == 10.0
+    stopped = _temps(tracker, T0 + timedelta(minutes=1), pump_on=False, burner_on=True)
+    assert stopped.flow_deviation is None
+    assert stopped.return_deviation is None
+    assert stopped.boiler_spread is None
+
+
+def test_without_pump_sensor_the_burner_and_its_overrun_decide() -> None:
+    tracker = DiagnosisTracker()
+    assert _temps(tracker, T0, burner_on=True).flow_deviation == -7.0
+    off = T0 + timedelta(minutes=1)
+    assert _temps(tracker, off, burner_on=False).flow_deviation == -7.0  # overrun
+    assert _temps(tracker, T0 + timedelta(minutes=9), burner_on=False).flow_deviation == -7.0
+    cold = _temps(tracker, T0 + timedelta(minutes=11), burner_on=False)
+    assert cold.flow_deviation is None
+    assert cold.return_deviation is None
+    assert cold.boiler_spread is None
+    # Even an open release does not count while the burner is known to be off.
+    assert _temps(tracker, T0 + timedelta(minutes=12), burner_on=False).flow_deviation is None
+
+
+def test_burner_never_seen_on_does_not_circulate() -> None:
+    tracker = DiagnosisTracker()
+    assert _temps(tracker, T0, burner_on=False).flow_deviation is None
+
+
+def test_unknown_burner_follows_the_release() -> None:
+    tracker = DiagnosisTracker()
+    assert _temps(tracker, T0, burner_on=None, request_heat=True).flow_deviation == -7.0
+    assert _temps(tracker, T0, burner_on=None, request_heat=False).flow_deviation is None
+
+
+def test_offset_is_only_learned_while_water_circulates() -> None:
+    tracker = DiagnosisTracker()
+    now = T0
+    for _ in range(20):  # a cold pipe next to a warm boiler sensor must not teach an offset
+        _temps(tracker, now, burner_on=False)
+        now += timedelta(minutes=6)
+    assert tracker.flow_offset_samples == 0
+    for _ in range(14):
+        result = _temps(tracker, now, burner_on=True)
+        now += timedelta(minutes=6)
+    assert tracker.flow_offset_samples >= 12
+    assert result.flow_deviation_typical == pytest.approx(-7.0)

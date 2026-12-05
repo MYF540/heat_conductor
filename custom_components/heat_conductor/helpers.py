@@ -18,10 +18,16 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import SpeedConverter
 
-from .const import DOMAIN, ISSUE_DELAY, ROOM_ISSUE_DELAYS
+from .const import DOMAIN, ISSUE_DELAY, LONG_RELEASE, ROOM_ISSUE_DELAYS
 from .core.demand import RoomDemand
 from .core.engine import EngineResult
 from .core.models import BoilerState, Reason
+from .core.reachability import (
+    ADVICE_LOWER_TARGET,
+    ADVICE_RAISE_CURVE,
+    ADVICE_RAISE_WEIGHT,
+    RoomReachability,
+)
 from .core.shutters import ForecastPoint
 
 _LOGGER = logging.getLogger(__name__)
@@ -118,6 +124,31 @@ def _mean_until(points: list[tuple[datetime, float]], now: datetime, hours: int)
     return sum(values) / len(values) if values else None
 
 
+UNREACHABLE_PREFIX = "room_target_unreachable_"
+
+
+def _de(value: float, digits: int = 1) -> str:
+    """German decimal notation."""
+    return f"{value:.{digits}f}".replace(".", ",")
+
+
+def reachability_advice(verdict: RoomReachability) -> str:
+    """German sentence for the recommendation of a room."""
+    if verdict.advice == ADVICE_RAISE_CURVE:
+        if verdict.suggestion:
+            return f"Heizkurve um {_de(verdict.suggestion)} anheben"
+        return "Heizkurve anheben"
+    if verdict.advice == ADVICE_RAISE_WEIGHT:
+        return f"Gewichtung des Raums auf {_de(verdict.suggestion or 2.0, 0)} erhöhen"
+    if verdict.advice == ADVICE_LOWER_TARGET and verdict.suggestion is not None:
+        return f"Komforttemperatur auf {_de(verdict.suggestion)} °C senken"
+    return ""
+
+
+# Central issues that are a hint, not a failure.
+WARNING_ISSUES = frozenset({"long_release"})
+
+
 @dataclass
 class IssueTracker:
     """Raises repair issues for problems that last longer than ISSUE_DELAY."""
@@ -138,6 +169,10 @@ class IssueTracker:
             "relay_feedback_mismatch": result.diagnosis.relay_mismatch,
             "boiler_summer_mode": result.diagnosis.summer_mode_conflict,
             "boiler_not_heating": result.diagnosis.not_heating,
+            "long_release": (
+                result.release_stats.running is not None
+                and result.release_stats.running > LONG_RELEASE
+            ),
         }
         for issue_id, present in conditions.items():
             if not present:
@@ -153,7 +188,11 @@ class IssueTracker:
                     DOMAIN,
                     issue_id,
                     is_fixable=False,
-                    severity=ir.IssueSeverity.ERROR,
+                    severity=(
+                        ir.IssueSeverity.WARNING
+                        if issue_id in WARNING_ISSUES
+                        else ir.IssueSeverity.ERROR
+                    ),
                     translation_key=issue_id,
                 )
                 self.active.add(issue_id)
@@ -178,7 +217,11 @@ class IssueTracker:
                 )
         for issue_id in [i for i in self.since if i.startswith("room_") and i not in wanted]:
             del self.since[issue_id]
-        for issue_id in [i for i in self.active if i.startswith("room_") and i not in wanted]:
+        for issue_id in [
+            i
+            for i in self.active
+            if i.startswith("room_") and not i.startswith(UNREACHABLE_PREFIX) and i not in wanted
+        ]:
             ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             self.active.discard(issue_id)
             self.room_texts.pop(issue_id, None)
@@ -195,6 +238,44 @@ class IssueTracker:
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 translation_key=f"room_{problem}",
+                translation_placeholders=placeholders,
+            )
+            self.active.add(issue_id)
+            self.room_texts[issue_id] = placeholders
+
+    def update_reachability(
+        self, verdicts: tuple[RoomReachability, ...], names: Mapping[str, str]
+    ) -> None:
+        """Create, refresh or delete the "target not reachable" hints.
+
+        The verdict already spans days, so no further delay is applied.
+        """
+        wanted = {
+            f"{UNREACHABLE_PREFIX}{v.room_id}": {
+                "room": names.get(v.room_id, v.room_id),
+                "share": f"{round((v.short_share or 0.0) * 100)}",
+                "deficit": _de(v.short_deficit or 0.0),
+                "advice": reachability_advice(v),
+            }
+            for v in verdicts
+            if v.unreachable
+        }
+        for issue_id in [
+            i for i in self.active if i.startswith(UNREACHABLE_PREFIX) and i not in wanted
+        ]:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            self.active.discard(issue_id)
+            self.room_texts.pop(issue_id, None)
+        for issue_id, placeholders in wanted.items():
+            if issue_id in self.active and self.room_texts.get(issue_id) == placeholders:
+                continue
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="room_target_unreachable",
                 translation_placeholders=placeholders,
             )
             self.active.add(issue_id)

@@ -12,6 +12,8 @@ COMMAND_RETRY_INTERVAL: Final = timedelta(seconds=60)
 WATCHDOG_INTERVAL: Final = timedelta(seconds=60)
 FORECAST_INTERVAL: Final = timedelta(minutes=30)
 ISSUE_DELAY: Final = timedelta(minutes=5)
+# A release longer than this raises the "long_release" issue.
+LONG_RELEASE: Final = timedelta(hours=6)
 # Per-room device problems: how long until a repair issue is raised.
 ROOM_ISSUE_DELAYS: Final[dict[str, timedelta]] = {
     "device_unavailable": timedelta(minutes=30),

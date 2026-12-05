@@ -27,6 +27,11 @@ MAX_METER_STEP = 50.0
 # A day needs at least this share of outdoor coverage for degree days.
 MIN_DAY_COVERAGE = 0.5
 SECONDS_PER_DAY = 86400.0
+# Burner power is calibrated against the meter once per completed day.
+CALIBRATION_WEIGHT = 0.3
+CALIBRATION_MIN_KWH = 5.0
+CALIBRATION_MIN = 0.5
+CALIBRATION_MAX = 1.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +68,7 @@ class EnergySnapshot:
     outdoor_mean_today: float | None
     degree_days_yesterday: float | None
     energy_per_degree_day_yesterday: float | None  # kWh/Kd
+    calibration_factor: float | None = None  # applied to power/modulation (meter only)
 
 
 class EnergyTracker:
@@ -82,6 +88,10 @@ class EnergyTracker:
         self.degree_days_yesterday: float | None = None
         self.energy_per_degree_day_yesterday: float | None = None
         self.last_meter: float | None = None
+        # Burner power is scaled to match the meter: factor = meter energy / integrated power.
+        self.calibration_factor = 1.0
+        self.calibration_raw_today = 0.0  # kWh, uncalibrated power integrated
+        self.calibration_meter_today = 0.0  # kWh, meter energy over the same intervals
 
         self._meter_samples: deque[tuple[datetime, float]] = deque()
         self._last_update: datetime | None = None
@@ -89,6 +99,7 @@ class EnergyTracker:
         self._last_burner: bool | None = None
         self._last_condensing: bool | None = None
         self._last_outdoor: float | None = None
+        self._last_raw_power: float | None = None
 
     # -- main update ---------------------------------------------------------
 
@@ -148,11 +159,17 @@ class EnergyTracker:
             self.energy_total += energy
             self.energy_today += energy
 
+        if meter is not None and gap_ok and self._last_raw_power is not None:
+            self.calibration_raw_today += self._last_raw_power * dt / 3600.0
+            self.calibration_meter_today += max(volume_delta, 0.0) * p.kwh_per_m3
+
         burner = burner_on
         if burner is None and current_flow is not None:
             burner = current_flow >= burner_flow_threshold
 
-        power = current_flow * p.kwh_per_m3 if current_flow is not None else None
+        raw_power = current_flow * p.kwh_per_m3 if current_flow is not None else None
+        factor = self.calibration_factor if meter is not None else 1.0
+        power = raw_power * factor if raw_power is not None else None
         modulation = None
         if power is not None and p.burner_max_power > 0:
             modulation = min(max(power / HS_HI_RATIO / p.burner_max_power * 100, 0.0), 100.0)
@@ -165,6 +182,7 @@ class EnergyTracker:
         self._last_burner = burner
         self._last_condensing = condensing
         self._last_outdoor = outdoor
+        self._last_raw_power = raw_power
 
         return EnergySnapshot(
             has_gas_source=has_gas_source,
@@ -192,6 +210,7 @@ class EnergyTracker:
             energy_per_degree_day_yesterday=(
                 self.energy_per_degree_day_yesterday if has_gas_source else None
             ),
+            calibration_factor=factor if meter is not None else None,
         )
 
     # -- helpers -------------------------------------------------------------
@@ -226,6 +245,7 @@ class EnergyTracker:
         if self.day == today:
             return
         if self.day is not None:
+            self._calibrate()
             self.energy_yesterday = self.energy_today
             coverage = self.outdoor_seconds_today / SECONDS_PER_DAY
             if coverage >= MIN_DAY_COVERAGE:
@@ -246,6 +266,16 @@ class EnergyTracker:
         self.condensing_seconds_today = 0.0
         self.outdoor_sum_today = 0.0
         self.outdoor_seconds_today = 0.0
+        self.calibration_raw_today = 0.0
+        self.calibration_meter_today = 0.0
+
+    def _calibrate(self) -> None:
+        """Smooth the factor towards meter energy / integrated power of the finished day."""
+        if self.calibration_meter_today < CALIBRATION_MIN_KWH or self.calibration_raw_today <= 0:
+            return
+        ratio = self.calibration_meter_today / self.calibration_raw_today
+        factor = self.calibration_factor + CALIBRATION_WEIGHT * (ratio - self.calibration_factor)
+        self.calibration_factor = min(max(factor, CALIBRATION_MIN), CALIBRATION_MAX)
 
     # -- persistence -----------------------------------------------------------
 
@@ -264,6 +294,9 @@ class EnergyTracker:
             "degree_days_yesterday": self.degree_days_yesterday,
             "energy_per_degree_day_yesterday": self.energy_per_degree_day_yesterday,
             "last_meter": self.last_meter,
+            "calibration_factor": self.calibration_factor,
+            "calibration_raw_today": self.calibration_raw_today,
+            "calibration_meter_today": self.calibration_meter_today,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -288,3 +321,7 @@ class EnergyTracker:
         self.degree_days_yesterday = number("degree_days_yesterday", None)
         self.energy_per_degree_day_yesterday = number("energy_per_degree_day_yesterday", None)
         self.last_meter = number("last_meter", None)
+        factor = number("calibration_factor", 1.0) or 1.0
+        self.calibration_factor = min(max(factor, CALIBRATION_MIN), CALIBRATION_MAX)
+        self.calibration_raw_today = number("calibration_raw_today") or 0.0
+        self.calibration_meter_today = number("calibration_meter_today") or 0.0

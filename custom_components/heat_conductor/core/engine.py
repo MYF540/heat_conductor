@@ -34,6 +34,7 @@ from .network import (
     forecast_room,
 )
 from .outdoor import ExponentialSmoother, OutdoorResult, fuse_outdoor
+from .reachability import MIN_TARGET, ReachSample, RoomReachability, advise
 from .response import ResponseTracker
 from .setpoint import (
     COMFORT_PERIOD_SOURCES,
@@ -61,7 +62,7 @@ from .shutters import (
     ShutterRuntime,
 )
 from .sleep import SleepParams, SleepState, SleepTracker
-from .stats import DailyRuntime, RuntimeSnapshot
+from .stats import DailyRuntime, ReleaseSnapshot, ReleaseTracker, RuntimeSnapshot
 from .vacation import AutoVacation, VacationParams
 
 SOLAR_ACTIVE_RATIO = 0.4
@@ -143,6 +144,9 @@ class EngineResult:
     boiler_stats: RuntimeSnapshot
     burner_stats: RuntimeSnapshot | None
     energy: EnergySnapshot
+    release_stats: ReleaseSnapshot = field(
+        default_factory=lambda: ReleaseSnapshot(timedelta(0), 0, None)
+    )
     setpoints: tuple[RoomSetpoint, ...] = ()
     trv_commands: tuple[TrvCommand, ...] = ()
     room_control_active: bool = False
@@ -160,10 +164,15 @@ class EngineResult:
     network: NetworkState = field(default_factory=NetworkState)
     shutters: tuple[RoomShutterDecision, ...] = ()
     shutter_commands: tuple[ShutterCommand, ...] = ()
+    reachability: tuple[RoomReachability, ...] = ()
 
     def room(self, room_id: str) -> RoomDemand | None:
         """Return the evaluated room with the given id."""
         return next((r for r in self.rooms if r.room_id == room_id), None)
+
+    def room_reachability(self, room_id: str) -> RoomReachability | None:
+        """Return whether the room reaches its target."""
+        return next((r for r in self.reachability if r.room_id == room_id), None)
 
     def setpoint(self, room_id: str) -> RoomSetpoint | None:
         """Return the setpoint decision of a room."""
@@ -203,11 +212,14 @@ class HeatingEngine:
         self.shutter_runtime_by_room: dict[str, ShutterRuntime] = {}
         self.boiler = BoilerController(params)
         self.outdoor_smoother = ExponentialSmoother(params.outdoor_smoothing)
-        self.boiler_stats = DailyRuntime()
+        self.boiler_stats = DailyRuntime(carry_over=True)
+        self.release_tracker = ReleaseTracker()
         self.burner_stats = DailyRuntime()
         self.energy = EnergyTracker(energy_params or EnergyParams())
         self.room_runtime: dict[str, RoomRuntime] = {}
         self.learner = Learner()
+        # (target valve opening, curve number set at the controller) for the curve advice
+        self.curve_advice_settings: tuple[float, float] = (0.85, 0.0)
         # Per room: since when the deficit stays above the limit, and who is starving.
         # Not persisted: a restart simply restarts the timers.
         self._deficit_since: dict[str, datetime] = {}
@@ -618,6 +630,7 @@ class HeatingEngine:
                 and room.room_id not in masked
             ],
         )
+        reachability = self._track_reachability(now, rooms, vacation, snap.mode)
         self.learner.curve.update(
             now,
             outdoor.value,
@@ -729,6 +742,9 @@ class HeatingEngine:
             boiler_stats=self.boiler_stats.update(now, decision.request_heat),
             burner_stats=self.burner_stats.update(now, burner) if has_burner_source else None,
             energy=energy,
+            release_stats=self.release_tracker.update(
+                now, decision.request_heat, decision.release_burner_starts
+            ),
             setpoints=tuple(setpoints),
             trv_commands=tuple(commands),
             room_control_active=room_control_active,
@@ -746,6 +762,63 @@ class HeatingEngine:
             network=network,
             shutters=shutters,
             shutter_commands=tuple(c for d in shutters for c in d.commands),
+            reachability=reachability,
+        )
+
+    # -- target reachability --------------------------------------------------
+
+    def _track_reachability(
+        self,
+        now: datetime,
+        rooms: tuple[RoomDemand, ...],
+        vacation: bool,
+        mode: OperatingMode,
+    ) -> tuple[RoomReachability, ...]:
+        """Feed the daily statistics and judge every regulated room."""
+        regulated = [r for r in rooms if r.kind is RoomKind.REGULATED]
+        # Vacation, off and frost protection lower the targets on purpose.
+        heating_mode = not vacation and mode not in (
+            OperatingMode.VACATION,
+            OperatingMode.OFF,
+            OperatingMode.FROST_PROTECTION,
+        )
+        tracker = self.learner.reachability
+        tracker.update(
+            now,
+            [
+                ReachSample(
+                    r.room_id,
+                    heated=heating_mode
+                    and r.status in (RoomStatus.OK, RoomStatus.DEGRADED)
+                    and not r.excluded
+                    and r.temperature is not None
+                    and r.target is not None
+                    and r.target > MIN_TARGET,
+                    deficit=r.deficit or 0.0,
+                    demand=r.demand or 0.0,
+                )
+                for r in regulated
+            ],
+        )
+        verdicts = [tracker.assess(r.room_id, now.date()) for r in regulated]
+        if not any(v.unreachable for v in verdicts):
+            return tuple(verdicts)
+        target_valve, curve_setting = self.curve_advice_settings
+        curve = self.learner.curve_advice.summary(
+            {},
+            current=self.learner.curve.fit(),
+            target_valve=target_valve,
+            curve_setting=curve_setting,
+        )
+        weights = {r.room_id: r.weight for r in regulated}
+        return tuple(
+            advise(
+                v,
+                weight=weights[v.room_id],
+                comfort=self.runtime(v.room_id).comfort,
+                curve=curve,
+            )
+            for v in verdicts
         )
 
     # -- heat network ---------------------------------------------------------
@@ -880,6 +953,7 @@ class HeatingEngine:
             ),
             "boiler_stats": self.boiler_stats.to_dict(),
             "burner_stats": self.burner_stats.to_dict(),
+            "release_stats": self.release_tracker.to_dict(),
             "energy": self.energy.to_dict(),
             "rooms": {room_id: runtime.to_dict() for room_id, runtime in self.room_runtime.items()},
             "learning": self.learner.to_dict(),
@@ -909,6 +983,7 @@ class HeatingEngine:
                 pass
         self.boiler_stats.restore(data.get("boiler_stats", {}))
         self.burner_stats.restore(data.get("burner_stats", {}))
+        self.release_tracker.restore(data.get("release_stats"))
         self.energy.restore(data.get("energy", {}))
         self.room_runtime = {
             room_id: RoomRuntime.from_dict(room, self.setpoint_params)

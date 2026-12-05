@@ -219,3 +219,52 @@ def test_binary_to_number() -> None:
     assert binary_to_number("OFF") == 0.0
     assert binary_to_number("unavailable") is None
     assert binary_to_number(None) is None
+
+
+def test_anchor_start_moves_the_start_state_to_the_grid_start() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from custom_components.heat_conductor.core import export as core
+
+    grid_start = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    start = grid_start + timedelta(minutes=2)
+    later = start + timedelta(minutes=10)
+    points = [(start, "heat"), (later, "off")]
+    anchored = core.anchor_start(points, start, grid_start)
+    assert anchored == [(grid_start, "heat"), (later, "off")]
+    grid = core.build_grid(grid_start, grid_start + timedelta(minutes=30), 300)
+    assert (
+        core.resample(anchored, grid, 300, grid_start + timedelta(minutes=30), False)[0] == "heat"
+    )
+    assert core.anchor_start(points, grid_start, grid_start) == points
+    assert core.anchor_start([(later, "off")], start, grid_start) == [(later, "off")]
+
+
+def test_daily_rows_take_the_last_state_and_the_mean_of_the_day() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.heat_conductor.core import export as core
+
+    def at(day: int, hour: int) -> datetime:
+        return datetime(2026, 12, day, hour, tzinfo=UTC)
+
+    stats = {
+        "outdoor_temperature": [
+            core.StatRow(at(1, 0), mean=2.0),
+            core.StatRow(at(1, 12), mean=6.0),
+        ],
+        "boiler_starts_today": [
+            core.StatRow(at(1, 23), state=5.0),
+            core.StatRow(at(1, 1), state=1.0),
+            core.StatRow(at(3, 5), state=2.0),
+        ],
+    }
+    days = core.daily_days(at(1, 3), at(3, 20), UTC)
+    rows = core.daily_rows(days, stats, UTC)
+    assert [row["date"] for row in rows] == ["2026-12-01", "2026-12-02", "2026-12-03"]
+    assert rows[0]["outdoor_mean"] == 4.0
+    assert rows[0]["releases"] == 5.0
+    assert rows[1]["releases"] is None
+    assert rows[2]["releases"] == 2.0
+    text = core.write_daily_csv(rows)
+    assert text.removeprefix("﻿").split("\r\n")[1].startswith("2026-12-01;4;;;;5;")

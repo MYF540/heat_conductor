@@ -20,7 +20,8 @@ const I18N = {
       retention: "Rohdaten gibt es laut Recorder nur für die letzten {days} Tage; ältere Zeiträume kommen als Stundenmittel/Min/Max.",
       retentionUnknown: "Rohdaten sind nur begrenzt verfügbar; ältere Zeiträume kommen als Stundenmittel/Min/Max.",
       intervalCsvOnly: "Das Raster gilt nur für CSV.",
-      more: "Weitere Daten", learning: "Lernverlauf", changelog: "Änderungsprotokoll",
+      more: "Weitere Daten", learning: "Lernverlauf", changelog: "Änderungsprotokoll", daily: "Tageswerte",
+      dailyHint: "Tageswerte gelten für den oben gewählten Zeitraum (je Tag eine Zeile, aus der Langzeitstatistik).",
       pickSeries: "Bitte mindestens einen Wert auswählen.", badRange: "Ungültiger Zeitraum.",
       failed: "Export fehlgeschlagen",
     },
@@ -109,6 +110,9 @@ const I18N = {
     boilerCycles: "Brennerzyklen", runs: "Laufzeiten", pauses: "Pausen",
     heatingCurve: "Heizkurve des Kesselreglers", slope: "Steilheit", flowAt0: "Vorlauf bei 0 °C",
     curveAdvice: "Heizkurven-Empfehlung",
+    unreachable: "Räume, die ihr Soll nicht erreichen",
+    unreachableHint: "In mindestens 5 der letzten 7 Tage war der Raum an mehr als 40 % der Heizzeit um 0,5 K oder mehr zu kalt bei hohem Bedarf. Es wird nichts automatisch geändert.",
+    shortShare: "Anteil zu kalt", shortDeficit: "Mittleres Defizit", advice: "Empfehlung",
     curveIntro: "Ausgewertet wird nur durchgehender Brennerbetrieb. Je Außentemperatur-Bereich bestimmt der am weitesten geöffnete Raum (Engpass), wie warm der Vorlauf sein muss. Ziel: dieser Raum hält seine Solltemperatur bei etwa {valve} Ventilöffnung.",
     curveNotReady: "Noch nicht genug Daten: je Außentemperatur-Bereich mindestens {samples} Messungen (etwa 2 h durchgehender Brennerbetrieb).",
     curveSetting: "Heizkurve am Regler", curveSettingSuggested: "empfohlen etwa",
@@ -176,7 +180,8 @@ const I18N = {
       retention: "According to the recorder, raw data is only available for the last {days} days; older ranges are delivered as hourly mean/min/max.",
       retentionUnknown: "Raw data is only available for a limited time; older ranges are delivered as hourly mean/min/max.",
       intervalCsvOnly: "The interval only applies to CSV.",
-      more: "More data", learning: "Learning history", changelog: "Change log",
+      more: "More data", learning: "Learning history", changelog: "Change log", daily: "Daily values",
+      dailyHint: "Daily values use the time range selected above (one row per day, from long-term statistics).",
       pickSeries: "Please select at least one value.", badRange: "Invalid time range.",
       failed: "Export failed",
     },
@@ -255,6 +260,9 @@ const I18N = {
     boilerCycles: "Burner cycles", runs: "Run times", pauses: "Pauses",
     heatingCurve: "Heating curve of the boiler controller", slope: "Slope", flowAt0: "Flow at 0 °C",
     curveAdvice: "Heating curve suggestion",
+    unreachable: "Rooms that do not reach their target",
+    unreachableHint: "On at least 5 of the last 7 days the room was 0.5 K or more too cold for over 40 % of the heating time despite high demand. Nothing is changed automatically.",
+    shortShare: "Share too cold", shortDeficit: "Mean deficit", advice: "Suggestion",
     curveIntro: "Only steady burner operation is evaluated. Per outdoor temperature range the most open room (bottleneck) decides how warm the flow has to be. Target: this room holds its setpoint at about {valve} valve opening.",
     curveNotReady: "Not enough data yet: at least {samples} samples per outdoor temperature range (about 2 h of steady burner operation).",
     curveSetting: "Curve at the controller", curveSettingSuggested: "suggested about",
@@ -1426,6 +1434,7 @@ class HeatConductorPanel extends HTMLElement {
     const curve = c.slope !== null ? `<p>${this.t("slope")}: <b>${fmt(c.slope, 2)}</b> · ${this.t("flowAt0")}: <b>${fmt(c.flow_at_0, 1, "°C")}</b></p>` : `<p class="hint">${this.t("notEnough")}</p>`;
     return `
       <div class="card"><div class="card-head"><p>${this.t("learningIntro")}</p>${data.can_edit ? `<button data-action="reset-learning">${this.t("resetLearning")}</button>` : ""}</div></div>
+      ${this._renderUnreachable(data.unreachable)}
       ${rooms}
       <div class="card"><h2>${this.t("boilerCycles")}</h2>
         <div class="grid2">
@@ -1447,6 +1456,15 @@ class HeatConductorPanel extends HTMLElement {
       </div>
       ${this._renderCurveAdvice(data.curve_advice)}
       ${this._renderNetworkLearning(data.network)}`;
+  }
+
+  _renderUnreachable(list) {
+    if (!list || !list.length) return "";
+    const rows = list.map((r) => `<tr><td>${esc(r.name)}</td><td>${r.short_share === null ? "–" : fmt(r.short_share * 100, 0, "%")}</td><td>${r.short_deficit === null ? "–" : fmt(r.short_deficit, 1, "K")}</td><td>${esc(r.advice)}</td></tr>`).join("");
+    return `<div class="card"><h2>${this.t("unreachable")}</h2>
+      <div class="scroll"><table><thead><tr><th>${this.t("room")}</th><th>${this.t("shortShare")}</th><th>${this.t("shortDeficit")}</th><th>${this.t("advice")}</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="hint">${this.t("unreachableHint")}</p>
+    </div>`;
   }
 
   _renderNetworkLearning(n) {
@@ -1709,7 +1727,7 @@ class HeatConductorPanel extends HTMLElement {
       this._render();
     } else if (action === "exp-series") {
       await this._downloadExport("series");
-    } else if (action === "exp-learning" || action === "exp-changelog") {
+    } else if (action === "exp-learning" || action === "exp-changelog" || action === "exp-daily") {
       await this._downloadExport(action.slice(4), el.dataset.format);
     }
   }
@@ -1732,6 +1750,14 @@ class HeatConductorPanel extends HTMLElement {
       params.set("series", keys.join(","));
       params.set("interval", x.interval);
       params.set("source", x.source);
+    } else if (dataset === "daily") {
+      const start = new Date(x.start), end = new Date(x.end);
+      if (!x.start || !x.end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end) {
+        x.error = this.t("exp.badRange"); this._render(); return;
+      }
+      params.set("format", format || "csv");
+      params.set("start", start.toISOString());
+      params.set("end", end.toISOString());
     } else {
       params.set("format", format || "csv");
     }
@@ -1825,6 +1851,8 @@ class HeatConductorPanel extends HTMLElement {
         <div class="card-head"><h2>${this.t("exp.more")}</h2></div>
         ${moreBtn("learning", "learning")}
         ${moreBtn("changelog", "changelog")}
+        ${moreBtn("daily", "daily")}
+        <p class="hint">${this.t("exp.dailyHint")}</p>
       </div>`;
   }
 

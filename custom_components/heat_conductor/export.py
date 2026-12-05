@@ -13,6 +13,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import IntegrationNotFound, async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
@@ -20,6 +21,7 @@ from .coordinator import HeatConductorCoordinator
 from .core import export as core_export
 from .core.export import ResampledSeries, SeriesInfo, StatRow
 from .core.models import RoomKind
+from .params import PARAMS
 
 EXPORT_URL = "/api/heat_conductor/export"
 _VIEW_REGISTERED = f"{DOMAIN}_export_view_registered"
@@ -27,8 +29,10 @@ _GERMAN_NAMES = f"{DOMAIN}_export_names"
 
 MAX_STATES_DAYS = 31
 MAX_STATISTICS_DAYS = 366
+# How far back the last statistics value is searched for an entity without a recorded state.
+START_LOOKBACK = timedelta(days=3)
 DEFAULT_INTERVAL = 900
-DATASETS = ("series", "learning", "changelog")
+DATASETS = ("series", "learning", "changelog", "daily")
 FORMATS = ("csv", "json")
 SOURCES = ("auto", "states", "statistics")
 
@@ -37,6 +41,8 @@ CENTRAL_ORDER = (
     "total_demand",
     "heat_request",
     "burner_active",
+    "release_share",
+    "burner_share",
     "outdoor_temperature",
     "outdoor_temperature_smoothed",
     "boiler_state",
@@ -48,6 +54,8 @@ CENTRAL_ORDER = (
     "burner_modulation",
     "boiler_starts_today",
     "boiler_runtime_today",
+    "longest_release_today",
+    "max_release_burner_starts_today",
     "burner_starts_today",
     "burner_runtime_today",
 )
@@ -56,6 +64,7 @@ ROOM_SERIES = (
     ("room_temperature", "temperature", "Temperatur"),
     ("room_target", "target", "Solltemperatur"),
     ("room_demand", "demand", "Bedarf"),
+    ("room_valve", "valve", "Ventilöffnung"),
     ("room_status", "status", "Status"),
 )
 SOURCE_SERIES = (
@@ -178,8 +187,7 @@ async def async_list_series(
         if (source := getattr(coordinator.entities, key, None)) is not None:
             add(key, name, "central", CENTRAL_GROUP_NAME, source, registry.async_get(source))
 
-    # Per room: temperature, target, demand, status. A valve entity does not exist (the
-    # valve position is only an attribute of the demand sensor), so it is not offered.
+    # Per room: temperature, target, demand, valve, status.
     for room in coordinator.rooms:
         for suffix, part, fallback_name in ROOM_SERIES:
             entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{room.room_id}_{suffix}")
@@ -225,6 +233,25 @@ def _csv_options(query: Any) -> tuple[str, str]:
     if delimiter == decimal:
         raise ExportError("delimiter und decimal dürfen nicht gleich sein.")
     return delimiter, decimal
+
+
+async def _integration_version(hass: HomeAssistant) -> str | None:
+    try:
+        return str((await async_get_integration(hass, DOMAIN)).version)
+    except IntegrationNotFound:
+        return None
+
+
+async def _meta(
+    hass: HomeAssistant, coordinator: HeatConductorCoordinator, dataset: str, now: datetime
+) -> dict[str, Any]:
+    """Common ``meta`` of every JSON dataset: version and the effective parameters."""
+    return {
+        "dataset": dataset,
+        "version": await _integration_version(hass),
+        "params": {meta.key: coordinator.options.get(meta.key, meta.default) for meta in PARAMS},
+        "created": now.isoformat(),
+    }
 
 
 def _states_to_points(states: list[State]) -> core_export.Points:
@@ -287,17 +314,52 @@ async def _query_statistics(
     }
 
 
+async def _add_start_values(
+    hass: HomeAssistant,
+    raw_data: list[tuple[SeriesInfo, core_export.Points]],
+    with_statistics: set[str],
+    start: datetime,
+) -> None:
+    """Give every series a value at ``start`` when the recorder returned none.
+
+    An entity that did not change for longer than the recorder keeps history has no state
+    row left. Its current state counts if it is older than ``start``; a numeric entity
+    that changed since falls back to the last long-term statistics mean before ``start``.
+    """
+    fallback: list[tuple[SeriesInfo, core_export.Points]] = []
+    for info, points in raw_data:
+        if any(moment <= start for moment, _ in points):
+            continue
+        current = hass.states.get(info.entity_id)
+        if current is not None and current.last_changed <= start:
+            points.insert(0, (start, current.state))
+        elif info.numeric and info.entity_id in with_statistics:
+            fallback.append((info, points))
+    if not fallback:
+        return
+    stats = await _query_statistics(
+        hass, [info.entity_id for info, _ in fallback], start - START_LOOKBACK, start
+    )
+    for info, points in fallback:
+        means = [row.mean for row in stats.get(info.entity_id, []) if row.mean is not None]
+        if means:
+            points.insert(0, (start, means[-1]))
+
+
 def _resample_series(
     info: SeriesInfo,
     points: core_export.Points,
     grid: list[datetime],
     interval: int,
     end: datetime,
+    start: datetime,
 ) -> ResampledSeries:
     """Resample one series; binary sensors become the share of time they were on (0..1)."""
     if info.entity_id.startswith("binary_sensor."):
         points = [(moment, core_export.binary_to_number(raw)) for moment, raw in points]
         info = replace(info, unit="Anteil an", numeric=True)
+    elif not info.numeric:
+        points = core_export.anchor_start(points, start, grid[0])
     return ResampledSeries(info, core_export.resample(points, grid, interval, end, info.numeric))
 
 
@@ -350,6 +412,8 @@ class HeatConductorExportView(HomeAssistantView):
             delimiter, decimal = _csv_options(query)
             if dataset == "series":
                 return await self._series(hass, coordinator, query, fmt, delimiter, decimal)
+            if dataset == "daily":
+                return await self._daily(hass, coordinator, query, fmt, delimiter, decimal)
             return await self._table(hass, coordinator, dataset, fmt, delimiter, decimal)
         except ExportError as err:
             return self.json_message(str(err), 400)
@@ -378,20 +442,59 @@ class HeatConductorExportView(HomeAssistantView):
                     rows, delimiter, decimal
                 )
             else:
-                payload = {
-                    "meta": {"dataset": "learning", "created": now.isoformat()},
-                    "rows": rows,
-                }
+                payload = {"meta": await _meta(hass, coordinator, "learning", now), "rows": rows}
         else:
             entries = list(coordinator.changelog)
             if fmt == "csv":
                 payload = core_export.write_changelog_csv(entries, tz, delimiter, decimal)
             else:
                 payload = {
-                    "meta": {"dataset": "changelog", "created": now.isoformat()},
+                    "meta": await _meta(hass, coordinator, "changelog", now),
                     "entries": entries,
                 }
         return _response(dataset, fmt, now, now, payload)
+
+    async def _daily(
+        self,
+        hass: HomeAssistant,
+        coordinator: HeatConductorCoordinator,
+        query: Any,
+        fmt: str,
+        delimiter: str,
+        decimal: str,
+    ) -> web.Response:
+        """One row per local day from the long-term statistics of the ``*_today`` sensors."""
+        if "recorder" not in hass.config.components:
+            raise ExportError("Der Recorder läuft nicht, es gibt keine Verlaufsdaten.")
+        now = dt_util.now()
+        start = _parse_time(query.get("start"), "start")
+        end = min(_parse_time(query.get("end"), "end"), now)
+        if start >= end:
+            raise ExportError("start muss vor end (und in der Vergangenheit) liegen.")
+        tz = dt_util.get_default_time_zone()
+        days = core_export.daily_days(start, end, tz)
+        if len(days) > MAX_STATISTICS_DAYS:
+            raise ExportError(f"Tageswerte sind auf {MAX_STATISTICS_DAYS} Tage begrenzt.")
+        registry = er.async_get(hass)
+        prefix = coordinator.config_entry.entry_id
+        entity_ids = {
+            sensor: entity_id
+            for _, sensor, _, _ in core_export.DAILY_COLUMNS
+            if (entity_id := registry.async_get_entity_id("sensor", DOMAIN, f"{prefix}_{sensor}"))
+        }
+        first_day = datetime.combine(days[0], datetime.min.time(), tz)
+        raw = (
+            await _query_statistics(hass, list(entity_ids.values()), first_day, end)
+            if entity_ids
+            else {}
+        )
+        stats = {sensor: raw.get(entity_id, []) for sensor, entity_id in entity_ids.items()}
+        rows = core_export.daily_rows(days, stats, tz)
+        if fmt == "csv":
+            payload: str | dict[str, Any] = core_export.write_daily_csv(rows, delimiter, decimal)
+        else:
+            payload = {"meta": await _meta(hass, coordinator, "daily", now), "rows": rows}
+        return _response("daily", fmt, start, end, payload)
 
     async def _series(
         self,
@@ -457,12 +560,11 @@ class HeatConductorExportView(HomeAssistantView):
         entity_ids = [item.entity_id for item in infos]
         tz = dt_util.get_default_time_zone()
         meta = {
-            "dataset": "series",
+            **await _meta(hass, coordinator, "series", now),
             "source": source,
             "start": start.isoformat(),
             "end": end.isoformat(),
             "interval": 3600 if source == "statistics" else interval,
-            "created": now.isoformat(),
         }
         if source == "statistics":
             stats = await _query_statistics(hass, entity_ids, start, end)
@@ -476,11 +578,15 @@ class HeatConductorExportView(HomeAssistantView):
         else:
             states = await _query_states(hass, entity_ids, start, end)
             raw_data = [(i, _states_to_points(states.get(i.entity_id, []))) for i in infos]
+            await _add_start_values(
+                hass, raw_data, {c["entity_id"] for c in chosen if c["statistics"]}, start
+            )
             if fmt == "csv":
                 grid_start = core_export.floor_to_interval(start, interval)
                 grid = core_export.build_grid(grid_start, end, interval)
                 resampled = [
-                    _resample_series(i, points, grid, interval, end) for i, points in raw_data
+                    _resample_series(i, points, grid, interval, end, start)
+                    for i, points in raw_data
                 ]
                 payload = core_export.write_wide_csv(grid, resampled, tz, delimiter, decimal)
             else:

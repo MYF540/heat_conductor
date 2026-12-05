@@ -532,6 +532,18 @@
       "boiler_runtime_today": {
         "name": "Boiler release time today"
       },
+      "longest_release_today": {
+        "name": "Longest release today"
+      },
+      "max_release_burner_starts_today": {
+        "name": "Burner starts per release (max) today"
+      },
+      "release_share": {
+        "name": "Release share"
+      },
+      "burner_share": {
+        "name": "Burner share"
+      },
       "burner_starts_today": {
         "name": "Burner starts today"
       },
@@ -543,6 +555,9 @@
       },
       "room_demand": {
         "name": "Demand"
+      },
+      "room_valve": {
+        "name": "Valve opening"
       },
       "room_temperature": {
         "name": "Temperature"
@@ -710,9 +725,17 @@
       "title": "{room} does not warm up despite heating",
       "description": "The temperature has not risen for a long time despite the boiler release. Check the valve, thermostat or window. Until then the room no longer triggers a boiler start."
     },
+    "room_target_unreachable": {
+      "title": "{room}: target not reached",
+      "description": "On most of the last 7 days the room was too cold despite high demand (recently about {share} % of the heating time, on average {deficit} K below the target). Suggestion: {advice}. Nothing is changed automatically."
+    },
     "boiler_not_heating": {
       "title": "Boiler does not heat despite the release",
       "description": "The boiler has been released for more than 30 minutes, the burner has not lit and the water is well below the flow setpoint. Check the built-in controller (own time program or setback), the boiler's operating mode and its fault display."
+    },
+    "long_release": {
+      "title": "Boiler release has been running for over 6 hours",
+      "description": "The boiler release has been active without a break for over 6 hours. Check the rooms: the decision reason sensor names the room that holds the release. It may not reach its target (valve, thermostat, window, flow temperature too low)."
     }
   },
   "services": {

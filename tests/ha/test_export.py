@@ -50,13 +50,20 @@ async def test_export_series_catalogue(
     assert by_key["decision_reason"]["numeric"] is False
 
     room_id = next(room.room_id for room in hass_rooms(hass) if room.name == "Bad")
-    for part in ("temperature", "target", "demand", "status"):
+    for part in ("temperature", "target", "demand", "valve", "status"):
         item = by_key[f"room:{room_id}:{part}"]
         assert item["group"] == room_id
         assert item["group_name"] == "Bad"
     assert by_key[f"room:{room_id}:temperature"]["unit"] == "°C"
     assert by_key[f"room:{room_id}:status"]["numeric"] is False
-    assert not any(key.endswith(":valve") for key in by_key)
+    valve = by_key[f"room:{room_id}:valve"]
+    assert valve["name"] == "Ventilöffnung"
+    assert valve["unit"] == "%"
+    assert valve["numeric"] is True
+    assert valve["statistics"] is True
+    assert by_key["release_share"]["statistics"] is True
+    assert by_key["release_share"]["unit"] == "%"
+    assert "burner_share" not in by_key  # no burner source configured
     # Order: central first in a stable order.
     keys = [item["key"] for item in result["series"]]
     assert keys.index("total_demand") < keys.index("heat_request") < keys.index("boiler_state")

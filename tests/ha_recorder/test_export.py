@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.recorder import Recorder, get_instance
@@ -19,6 +20,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.heat_conductor.export import async_register_export_view
+from custom_components.heat_conductor.params import PARAMS
 from tests.ha.conftest import OUTDOOR, set_inputs
 
 URL = "/api/heat_conductor/export"
@@ -298,3 +300,220 @@ async def test_non_admin_forbidden_and_not_loaded(
     await _setup(hass, entry)
     assert (await reader.get(URL, params={"dataset": "changelog"})).status == 403
     assert (await admin.get(URL, params={"dataset": "changelog"})).status == 200
+
+
+def _entity(hass: HomeAssistant, entry: MockConfigEntry, key: str) -> str:
+    from homeassistant.helpers import entity_registry as er
+
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", "heat_conductor", f"{entry.entry_id}_{key}"
+    )
+    assert entity_id is not None, key
+    return entity_id
+
+
+def _import(
+    hass: HomeAssistant,
+    entity_id: str,
+    rows: list[dict[str, Any]],
+    unit: str,
+    has_sum: bool = False,
+) -> None:
+    async_import_statistics(
+        hass,
+        {
+            "source": "recorder",
+            "statistic_id": entity_id,
+            "name": None,
+            "has_sum": has_sum,
+            "mean_type": StatisticMeanType.ARITHMETIC,
+            "unit_class": None,
+            "unit_of_measurement": unit,
+        },
+        rows,
+    )
+
+
+async def test_unchanged_entities_get_their_current_state_as_start_value(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The recorder purged the old state row: the current state stands in for it."""
+    client = await _client(hass, hass_client)
+    await _setup(hass, entry)
+    freezer.tick(timedelta(minutes=12))
+    await hass.async_block_till_done()
+    end = dt_util.utcnow()
+    start = end - timedelta(minutes=7, seconds=30)  # not on the 5 minute grid
+    demand = hass.states.get(_entity(hass, entry, "total_demand"))
+    assert demand.last_changed < start
+
+    with patch("custom_components.heat_conductor.export._query_states", return_value={}):
+        response = await client.get(
+            URL,
+            params={
+                "start": _iso(start),
+                "end": _iso(end),
+                "series": "total_demand,boiler_state",
+                "interval": "300",
+            },
+        )
+    assert response.status == 200
+    rows = [line.split(";") for line in _lines(await response.text())[1:] if line]
+    assert len(rows) >= 2
+    boiler = hass.states.get(_entity(hass, entry, "boiler_state")).state
+    assert {row[1] for row in rows} == {
+        str(float(demand.state)).replace(".", ",").removesuffix(",0")
+    }
+    assert {row[2] for row in rows} == {boiler}  # also the first row (text column)
+
+
+async def test_start_value_falls_back_to_the_last_statistics_mean(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The entity changed since the window start and its old row is gone."""
+    client = await _client(hass, hass_client)
+    await _setup(hass, entry)
+    entity_id = _entity(hass, entry, "total_demand")
+    end = dt_util.utcnow() + timedelta(minutes=15)
+    freezer.tick(timedelta(minutes=15))
+    start = (end - timedelta(hours=1)).replace(minute=0, second=0, microsecond=0) + timedelta(
+        minutes=5
+    )
+    before = start.replace(minute=0)
+    _import(
+        hass,
+        entity_id,
+        [
+            {"start": before - timedelta(hours=2), "mean": 11.0, "min": 10.0, "max": 12.0},
+            {"start": before, "mean": 42.0, "min": 40.0, "max": 44.0},
+        ],
+        "%",
+    )
+    await async_wait_recording_done(hass)
+
+    with patch("custom_components.heat_conductor.export._query_states", return_value={}):
+        response = await client.get(
+            URL,
+            params={
+                "start": _iso(start),
+                "end": _iso(end),
+                "series": "total_demand",
+                "source": "states",
+                "interval": "300",
+            },
+        )
+    assert response.status == 200
+    rows = [line.split(";") for line in _lines(await response.text())[1:] if line]
+    assert rows
+    assert {row[1] for row in rows} == {"42"}
+
+
+async def test_json_meta_has_version_and_parameters(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    client = await _client(hass, hass_client)
+    await _setup(hass, entry)
+    now = dt_util.utcnow()
+    window = {"start": _iso(now - timedelta(hours=2)), "end": _iso(now - timedelta(hours=1))}
+    first = PARAMS[0]
+    for dataset, extra in (
+        ("series", {"series": "total_demand"}),
+        ("learning", {}),
+        ("changelog", {}),
+        ("daily", {}),
+    ):
+        response = await client.get(
+            URL, params={"dataset": dataset, "format": "json", **window, **extra}
+        )
+        assert response.status == 200, dataset
+        meta = (await response.json())["meta"]
+        assert meta["dataset"] == dataset
+        assert meta["version"] == "0.15.0"
+        assert meta["params"][first.key] == entry.options.get(first.key, first.default)
+        assert set(meta["params"]) == {meta.key for meta in PARAMS}
+    csv = await client.get(URL, params={"dataset": "changelog"})
+    assert "version" not in (await csv.text())  # CSV stays a plain table
+
+
+async def test_daily_dataset(
+    recorder_mock: Recorder,
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    hass_client: ClientSessionGenerator,
+) -> None:
+    client = await _client(hass, hass_client)
+    await _setup(hass, entry)
+    tz = dt_util.get_default_time_zone()
+    today = dt_util.now().date()
+    days = [today - timedelta(days=3), today - timedelta(days=2)]
+
+    def hour(day: Any, h: int) -> datetime:
+        from datetime import time
+
+        return datetime.combine(day, time(h), tz).astimezone(UTC)
+
+    _import(
+        hass,
+        _entity(hass, entry, "outdoor_temperature"),
+        [{"start": hour(d, h), "mean": m} for d in days for h, m in ((0, 2.0), (12, 6.0))],
+        "°C",
+    )
+    for key, unit, values in (
+        ("boiler_starts_today", "", (1, 4)),
+        ("boiler_runtime_today", "min", (30, 700)),
+        ("longest_release_today", "min", (30, 480)),
+        ("max_release_burner_starts_today", "", (1, 3)),
+    ):
+        _import(
+            hass,
+            _entity(hass, entry, key),
+            [
+                {"start": hour(d, h), "state": v, "sum": v}
+                for d in days
+                for h, v in ((0, values[0]), (23, values[1]))
+            ],
+            unit,
+            has_sum=True,
+        )
+    await async_wait_recording_done(hass)
+
+    params = {
+        "dataset": "daily",
+        "start": _iso(hour(days[0], 0)),
+        "end": _iso(hour(days[1], 23) + timedelta(minutes=30)),
+    }
+    response = await client.get(URL, params=params)
+    assert response.status == 200
+    assert "heatconductor_daily_" in response.headers["Content-Disposition"]
+    lines = _lines(await response.text())
+    assert lines[0] == (
+        "Datum;Außentemperatur Mittel [°C];Gas [kWh];Brennerstarts;Brennerlaufzeit [min];"
+        "Freigaben;Freigabedauer [min];Längste Freigabe [min];"
+        "Brennerstarts je Freigabe (max);Brennwertanteil [%]"
+    )
+    rows = [line.split(";") for line in lines[1:] if line]
+    assert [row[0] for row in rows] == [d.isoformat() for d in days]
+    # outdoor mean, no gas/burner sensors, then the last state of each day
+    assert rows[0][1:] == ["4", "", "", "", "4", "700", "480", "3", ""]
+
+    as_json = await (await client.get(URL, params={**params, "format": "json"})).json()
+    assert as_json["rows"][1]["releases"] == 4
+    assert as_json["rows"][1]["gas_kwh"] is None
+    assert as_json["rows"][1]["longest_release_min"] == 480
+    assert as_json["meta"]["dataset"] == "daily"
+
+    bad = await client.get(
+        URL, params={"dataset": "daily", "start": params["end"], "end": params["start"]}
+    )
+    assert bad.status == 400

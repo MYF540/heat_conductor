@@ -50,6 +50,7 @@ async def test_state_params_and_learning(
     assert advice["ready"] is False
     assert advice["target_valve"] == 0.85
     assert advice["curve_setting"] is None
+    assert learning["result"]["unreachable"] == []
 
 
 async def test_admin_can_set_and_reset_params(

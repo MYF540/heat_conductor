@@ -126,6 +126,34 @@ CENTRAL_SENSORS: tuple[HeatConductorSensorDescription, ...] = (
         value_fn=lambda r: _minutes(r, burner=False),
     ),
     HeatConductorSensorDescription(
+        key="longest_release_today",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=0,
+        value_fn=lambda r: round(r.release_stats.longest.total_seconds() / 60, 1),
+    ),
+    HeatConductorSensorDescription(
+        key="max_release_burner_starts_today",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_fn=lambda r: r.release_stats.max_burner_starts,
+    ),
+    HeatConductorSensorDescription(
+        key="release_share",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda r: 100 if r.decision.request_heat else 0,
+    ),
+    HeatConductorSensorDescription(
+        key="burner_share",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda r: None if r.burner_active is None else (100 if r.burner_active else 0),
+        exists_fn=lambda c: c.has_gas_source or c.burner_sensor is not None,
+    ),
+    HeatConductorSensorDescription(
         key="burner_starts_today",
         state_class=SensorStateClass.TOTAL_INCREASING,
         value_fn=lambda r: r.burner_stats.starts if r.burner_stats else None,
@@ -235,7 +263,10 @@ CENTRAL_SENSORS: tuple[HeatConductorSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         value_fn=lambda r: _round(r.energy.burner_power, 2),
-        attributes_fn=lambda r: {"gas_flow_m3h": _round(r.energy.gas_flow, 3)},
+        attributes_fn=lambda r: {
+            "gas_flow_m3h": _round(r.energy.gas_flow, 3),
+            "calibration_factor": _round(r.energy.calibration_factor, 3),
+        },
         exists_fn=lambda c: c.has_gas_source,
     ),
     HeatConductorSensorDescription(
@@ -297,6 +328,7 @@ class RoomSensorDescription(SensorEntityDescription):
     value_fn: Callable[[RoomDemand], Any]
     attributes_fn: Callable[[RoomDemand], dict[str, Any]] | None = None
     regulated_only: bool = False
+    with_reachability: bool = False  # adds the "target not reachable" attributes
 
 
 ROOM_SENSORS: tuple[RoomSensorDescription, ...] = (
@@ -306,6 +338,7 @@ ROOM_SENSORS: tuple[RoomSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=0,
         regulated_only=True,
+        with_reachability=True,
         value_fn=lambda r: _percent(r.demand),
         attributes_fn=lambda r: {
             "target_temperature": _round(r.target),
@@ -313,6 +346,14 @@ ROOM_SENSORS: tuple[RoomSensorDescription, ...] = (
             "valve": _percent(r.valve),
             "weight": r.weight,
         },
+    ),
+    RoomSensorDescription(
+        key="room_valve",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        regulated_only=True,
+        value_fn=lambda r: _percent(r.valve),
     ),
     RoomSensorDescription(
         key="room_temperature",
@@ -415,7 +456,14 @@ class RoomSensor(RoomEntity, SensorEntity):
         data = self.room_data
         if data is None or self.entity_description.attributes_fn is None:
             return None
-        return self.entity_description.attributes_fn(data)
+        attributes = self.entity_description.attributes_fn(data)
+        if self.entity_description.with_reachability and self.coordinator.data:
+            verdict = self.coordinator.data.room_reachability(data.room_id)
+            if verdict is not None:
+                attributes["target_unreachable"] = verdict.unreachable
+                attributes["short_share_7d"] = _percent(verdict.short_share)
+                attributes["short_deficit"] = _round(verdict.short_deficit)
+        return attributes
 
 
 class RoomTargetSensor(RoomEntity, SensorEntity):
