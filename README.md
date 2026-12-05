@@ -76,6 +76,8 @@ Lernfunktionen und nachvollziehbaren Entscheidungen im eigenen Panel.
 - *Zeitplan:* Anwesenheit je Wochentag, der vorgeschlagene Wochenplan und die Nachtabsenkung
 - *Was-wäre-wenn:* aufgezeichnete Daten mit geänderten Parametern durchspielen
 - *Protokoll:* wer hat wann welchen Parameter geändert
+- *Export* (nur Administratoren): historische Werte als CSV oder JSON herunterladen, siehe
+  [Datenexport](#datenexport)
 - Alle Nutzer sehen das Panel, nur Administratoren ändern Parameter oder Lerndaten.
 
 ## Installation
@@ -404,6 +406,31 @@ Kessel-ESP mit Vor-/Rücklauf: siehe [esphome/README.md](esphome/README.md). Vai
 
 *Einstellungen → Dashboards → Energie → Gasverbrauch hinzufügen* → **Gasenergie**
 (HeatConductor, kWh) oder **Gasverbrauch** (m³) wählen.
+
+### Datenexport
+
+Im Panel-Reiter *Export* (nur Administratoren) lassen sich die Verläufe für eigene Auswertungen
+herunterladen:
+
+- **Messwerte:** Zeitraum (24 h, 7 Tage, 30 Tage, 1 Jahr oder frei), Auswahl der Werte (zentral
+  und je Raum) und Format.
+  - **CSV** ist eine Tabelle mit festem Raster (5 min, 15 min oder 1 h): eine Zeile pro Zeitpunkt,
+    eine Spalte pro Wert. Sie ist für deutsches Excel eingestellt (Semikolon, Dezimalkomma,
+    UTF-8) und öffnet sich per Doppelklick. Messwerte sind zeitgewichtete Mittel über das
+    Intervall, Ein/Aus-Werte (z. B. *Brenner aktiv*) der Anteil der Zeit, in der sie an waren
+    (0 bis 1), Texte der Zustand zu Beginn des Intervalls.
+  - **JSON** enthält die Rohdaten (jede Änderung mit Zeitpunkt), für Auswertungen z. B. in Python.
+- **Quelle:** Rohdaten hält der Recorder nur für `purge_keep_days` (Standard 10 Tage). Ältere
+  Zeiträume kommen *automatisch* aus der Langzeitstatistik als Stundenwerte (Mittel, Min, Max;
+  bei Zählern Stand/Summe). Das gilt nur für Werte mit Messwert-Charakter, also nicht für
+  Kesselstatus oder Entscheidungsgrund. Grenzen: Rohdaten bis 31 Tage, Stundenwerte bis 366 Tage
+  am Stück.
+- **Weitere Daten:** Lernverlauf (Tageswerte je Raum) und Änderungsprotokoll der Parameter.
+
+Der Download läuft über `GET /api/heat_conductor/export` (mit Home-Assistant-Token, nur Admins),
+Parameter: `dataset` (`series`, `learning`, `changelog`), `format` (`csv`, `json`), `start`,
+`end`, `series` (kommagetrennt), `interval` (300, 900, 3600), `source` (`auto`, `states`,
+`statistics`), optional `delimiter` und `decimal`.
 
 ## Dienste
 

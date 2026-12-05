@@ -40,6 +40,7 @@ def async_setup_websocket_api(hass: HomeAssistant) -> None:
         ws_learning,
         ws_learning_reset,
         ws_simulate,
+        ws_export_series,
     ):
         websocket_api.async_register_command(hass, command)
 
@@ -375,3 +376,18 @@ async def ws_simulate(
     from .simulation import async_simulate
 
     connection.send_result(msg["id"], await async_simulate(hass, coordinator, values, msg["hours"]))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): "heat_conductor/export_series"})
+@websocket_api.async_response
+async def ws_export_series(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Series that can be exported and how far the recorder keeps raw data (admins only)."""
+    if (coordinator := _coordinator(hass)) is None:
+        _not_loaded(connection, msg)
+        return
+    from .export import async_series_result
+
+    connection.send_result(msg["id"], await async_series_result(hass, coordinator))

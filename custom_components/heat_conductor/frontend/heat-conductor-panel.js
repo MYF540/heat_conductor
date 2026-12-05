@@ -9,7 +9,21 @@
 const I18N = {
   de: {
     title: "HeatConductor",
-    tabs: { overview: "Übersicht", params: "Parameter", learning: "Lernen", schedule: "Zeitplan", simulate: "Was-wäre-wenn", log: "Protokoll" },
+    tabs: { overview: "Übersicht", params: "Parameter", learning: "Lernen", schedule: "Zeitplan", simulate: "Was-wäre-wenn", log: "Protokoll", export: "Export" },
+    exp: {
+      values: "Messwerte", range: "Zeitraum", from: "Von", to: "Bis", interval: "Raster", source: "Quelle", format: "Format",
+      h24: "24 h", d7: "7 Tage", d30: "30 Tage", y1: "1 Jahr",
+      m5: "5 min", m15: "15 min", h1: "1 h",
+      auto: "Automatisch", states: "Rohdaten", statistics: "Stundenstatistik",
+      series: "Werte", central: "Zentral", all: "alle", none: "keine", noSeries: "Keine Werte verfügbar.",
+      download: "Herunterladen", downloading: "Lade herunter …",
+      retention: "Rohdaten gibt es laut Recorder nur für die letzten {days} Tage; ältere Zeiträume kommen als Stundenmittel/Min/Max.",
+      retentionUnknown: "Rohdaten sind nur begrenzt verfügbar; ältere Zeiträume kommen als Stundenmittel/Min/Max.",
+      intervalCsvOnly: "Das Raster gilt nur für CSV.",
+      more: "Weitere Daten", learning: "Lernverlauf", changelog: "Änderungsprotokoll",
+      pickSeries: "Bitte mindestens einen Wert auswählen.", badRange: "Ungültiger Zeitraum.",
+      failed: "Export fehlgeschlagen",
+    },
     loading: "Lade …",
     notLoaded: "HeatConductor ist nicht eingerichtet.",
     refresh: "Aktualisieren",
@@ -151,7 +165,21 @@ const I18N = {
   },
   en: {
     title: "HeatConductor",
-    tabs: { overview: "Overview", params: "Parameters", learning: "Learning", schedule: "Schedule", simulate: "What-if", log: "Change log" },
+    tabs: { overview: "Overview", params: "Parameters", learning: "Learning", schedule: "Schedule", simulate: "What-if", log: "Change log", export: "Export" },
+    exp: {
+      values: "Measurements", range: "Time range", from: "From", to: "To", interval: "Interval", source: "Source", format: "Format",
+      h24: "24 h", d7: "7 days", d30: "30 days", y1: "1 year",
+      m5: "5 min", m15: "15 min", h1: "1 h",
+      auto: "Automatic", states: "Raw data", statistics: "Hourly statistics",
+      series: "Values", central: "Central", all: "all", none: "none", noSeries: "No values available.",
+      download: "Download", downloading: "Downloading …",
+      retention: "According to the recorder, raw data is only available for the last {days} days; older ranges are delivered as hourly mean/min/max.",
+      retentionUnknown: "Raw data is only available for a limited time; older ranges are delivered as hourly mean/min/max.",
+      intervalCsvOnly: "The interval only applies to CSV.",
+      more: "More data", learning: "Learning history", changelog: "Change log",
+      pickSeries: "Please select at least one value.", badRange: "Invalid time range.",
+      failed: "Export failed",
+    },
     loading: "Loading …",
     notLoaded: "HeatConductor is not set up.",
     refresh: "Refresh",
@@ -733,6 +761,7 @@ class HeatConductorPanel extends HTMLElement {
     this._simulation = null;
     this._simHours = 24;
     this._busy = false;
+    this._exp = null;
     this._message = null;
     this._error = null;
     this._timer = null;
@@ -878,7 +907,10 @@ class HeatConductorPanel extends HTMLElement {
       if (this._tab === "params" || this._tab === "simulate") await this._loadParams();
       if (this._tab === "learning" || this._tab === "schedule") await this._loadLearning();
       if (this._tab === "log") await this._loadChangelog();
+      if (this._tab === "export") { this._expInit(); this._render(); await this._loadExportSeries(); return; }
       this._render();
+    } else if (action.startsWith("exp-")) {
+      await this._onExportAction(action, el);
     } else if (action === "refresh") {
       await this._loadState();
       this._loadHistory();
@@ -917,6 +949,7 @@ class HeatConductorPanel extends HTMLElement {
 
   _onChange(event) {
     const el = event.target;
+    if (el.dataset && el.dataset.exp) { this._onExportChange(el); return; }
     if (!el.dataset || !el.dataset.param) return;
     const meta = this._params.params.find((p) => p.key === el.dataset.param);
     let value = meta.boolean ? el.checked : Number(el.value);
@@ -966,6 +999,8 @@ class HeatConductorPanel extends HTMLElement {
   _render() {
     CHART_REGISTRY.clear();
     const tabs = ["overview", "params", "learning", "schedule", "simulate", "log"];
+    if (this.isAdmin) tabs.push("export");
+    else if (this._tab === "export") this._tab = "overview";
     let body = "";
     if (!this._state && !this._error) body = `<div class="card">${this.t("loading")}</div>`;
     else if (this._tab === "overview") body = this._renderOverview();
@@ -974,6 +1009,7 @@ class HeatConductorPanel extends HTMLElement {
     else if (this._tab === "schedule") body = this._renderSchedule();
     else if (this._tab === "simulate") body = this._renderSimulate();
     else if (this._tab === "log") body = this._renderLog();
+    else if (this._tab === "export") body = this._renderExport();
 
     this.shadowRoot.innerHTML = `
       <style>${STYLE}</style>
@@ -1583,6 +1619,194 @@ class HeatConductorPanel extends HTMLElement {
       <button class="primary" data-action="run-sim" ${this._busy ? "disabled" : ""}>${this.t("run")}</button></div>${result}`;
   }
 
+  /* ------------------------------------------------------------ export */
+
+  _expInit() {
+    if (this._exp) return;
+    const end = new Date();
+    this._exp = {
+      preset: "h24", start: this._toLocalInput(new Date(end.getTime() - 24 * 3600 * 1000)), end: this._toLocalInput(end),
+      interval: "900", source: "auto", format: "csv",
+      series: null, keepDays: null, selected: new Set(), loaded: false, loading: false, busy: null, error: null,
+    };
+  }
+
+  _toLocalInput(d) {
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  async _loadExportSeries() {
+    const x = this._exp;
+    if (!x || x.loaded || x.loading) return;
+    x.loading = true;
+    try {
+      const res = await this._ws({ type: "heat_conductor/export_series" });
+      x.series = res.series || [];
+      x.keepDays = res.keep_days ?? null;
+      x.selected = new Set(x.series.map((s) => s.key));
+      x.loaded = true;
+      x.error = null;
+    } catch (err) {
+      x.error = err.message || String(err);
+    }
+    x.loading = false;
+    this._render();
+  }
+
+  _onExportChange(el) {
+    const x = this._exp;
+    if (!x) return;
+    const k = el.dataset.exp;
+    // State is updated without re-rendering so typing/picking is not interrupted.
+    if (k === "start" || k === "end") { x[k] = el.value; x.preset = null; }
+    else if (k === "interval" || k === "source" || k === "format") {
+      x[k] = el.value;
+      if (k === "format") this._render();
+    } else if (k === "series") {
+      if (el.checked) x.selected.add(el.dataset.key); else x.selected.delete(el.dataset.key);
+    }
+  }
+
+  async _onExportAction(action, el) {
+    const x = this._exp;
+    if (!x) return;
+    if (action === "exp-preset") {
+      const hours = { h24: 24, d7: 168, d30: 720, y1: 8760 }[el.dataset.preset];
+      const end = new Date();
+      x.preset = el.dataset.preset;
+      x.start = this._toLocalInput(new Date(end.getTime() - hours * 3600 * 1000));
+      x.end = this._toLocalInput(end);
+      if (x.preset === "y1") x.source = "auto";
+      this._render();
+    } else if (action === "exp-group") {
+      for (const s of x.series || []) {
+        if (String(s.group) === el.dataset.group) {
+          if (el.dataset.mode === "all") x.selected.add(s.key); else x.selected.delete(s.key);
+        }
+      }
+      this._render();
+    } else if (action === "exp-series") {
+      await this._downloadExport("series");
+    } else if (action === "exp-learning" || action === "exp-changelog") {
+      await this._downloadExport(action.slice(4), el.dataset.format);
+    }
+  }
+
+  async _downloadExport(dataset, format) {
+    const x = this._exp;
+    if (!x || x.busy) return;
+    const params = new URLSearchParams();
+    params.set("dataset", dataset);
+    if (dataset === "series") {
+      const start = new Date(x.start), end = new Date(x.end);
+      if (!x.start || !x.end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end) {
+        x.error = this.t("exp.badRange"); this._render(); return;
+      }
+      const keys = (x.series || []).map((s) => s.key).filter((key) => x.selected.has(key));
+      if (!keys.length) { x.error = this.t("exp.pickSeries"); this._render(); return; }
+      params.set("format", x.format);
+      params.set("start", start.toISOString());
+      params.set("end", end.toISOString());
+      params.set("series", keys.join(","));
+      params.set("interval", x.interval);
+      params.set("source", x.source);
+    } else {
+      params.set("format", format || "csv");
+    }
+    const url = `/api/heat_conductor/export?${params.toString()}`;
+    const fallbackName = `heat_conductor_${dataset}_${new Date().toISOString().slice(0, 10)}.${params.get("format")}`;
+    x.busy = dataset === "series" ? "series" : `${dataset}:${params.get("format")}`;
+    x.error = null;
+    this._render();
+    try {
+      const resp = this._hass.fetchWithAuth
+        ? await this._hass.fetchWithAuth(url)
+        : await fetch(url, { headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` } });
+      if (!resp.ok) {
+        let text = "";
+        try { text = (await resp.text()).trim(); } catch (e) { /* ignore */ }
+        try { text = JSON.parse(text).message || text; } catch (e) { /* plain text */ }
+        throw new Error(`${resp.status}${text ? `: ${text.slice(0, 300)}` : resp.statusText ? ` ${resp.statusText}` : ""}`);
+      }
+      const blob = await resp.blob();
+      const name = this._filenameFrom(resp.headers.get("Content-Disposition")) || fallbackName;
+      const href = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = name;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+    } catch (err) {
+      x.error = `${this.t("exp.failed")}: ${err.message || err}`;
+    }
+    x.busy = null;
+    this._render();
+  }
+
+  _filenameFrom(header) {
+    if (!header) return null;
+    const star = /filename\*\s*=\s*(?:UTF-8'[^']*')?([^;]+)/i.exec(header);
+    if (star) { try { return decodeURIComponent(star[1].trim().replace(/^"|"$/g, "")); } catch (e) { /* fall through */ } }
+    const plain = /filename\s*=\s*("([^"]+)"|[^;]+)/i.exec(header);
+    return plain ? (plain[2] || plain[1]).trim() : null;
+  }
+
+  _renderExport() {
+    const x = this._exp;
+    if (!x) return "";
+    const opt = (value, current, label) => `<option value="${esc(value)}" ${String(current) === String(value) ? "selected" : ""}>${esc(label)}</option>`;
+    const presets = ["h24", "d7", "d30", "y1"].map((p) => `<button class="${x.preset === p ? "active" : ""}" data-action="exp-preset" data-preset="${p}">${this.t(`exp.${p}`)}</button>`).join("");
+    let list = "";
+    if (x.loading || !x.loaded) list = x.error && !x.loading ? "" : `<p class="hint">${this.t("loading")}</p>`;
+    else if (!x.series.length) list = `<p class="hint">${this.t("exp.noSeries")}</p>`;
+    else {
+      const groups = new Map();
+      for (const s of x.series) {
+        const g = String(s.group);
+        if (!groups.has(g)) groups.set(g, { name: g === "central" ? this.t("exp.central") : (s.group_name || g), items: [] });
+        groups.get(g).items.push(s);
+      }
+      const order = [...groups.keys()].sort((a, b) => (a === "central" ? -1 : b === "central" ? 1 : 0));
+      list = order.map((g) => {
+        const grp = groups.get(g);
+        const boxes = grp.items.map((s) => `<label class="exp-item"><input type="checkbox" data-exp="series" data-key="${esc(s.key)}" ${x.selected.has(s.key) ? "checked" : ""}> ${esc(s.name)}${s.unit ? ` <span class="muted">(${esc(s.unit)})</span>` : ""}</label>`).join("");
+        return `<div class="exp-group"><div class="card-head"><h3>${esc(grp.name)}</h3><span><button class="link" data-action="exp-group" data-mode="all" data-group="${esc(g)}">${this.t("exp.all")}</button><button class="link" data-action="exp-group" data-mode="none" data-group="${esc(g)}">${this.t("exp.none")}</button></span></div><div class="exp-items">${boxes}</div></div>`;
+      }).join("");
+    }
+    const retention = x.keepDays ? this.t("exp.retention").replace("{days}", esc(x.keepDays)) : this.t("exp.retentionUnknown");
+    const seriesBusy = x.busy === "series";
+    const moreBtn = (ds, label) => `<div class="exp-row"><b>${this.t(`exp.${label}`)}</b>${["csv", "json"].map((f) => `<button data-action="exp-${ds}" data-format="${f}" ${x.busy ? "disabled" : ""}>${x.busy === `${ds}:${f}` ? this.t("exp.downloading") : f.toUpperCase()}</button>`).join("")}</div>`;
+    return `
+      ${x.error ? `<div class="card error">${esc(x.error)}</div>` : ""}
+      <div class="card">
+        <div class="card-head"><h2>${this.t("exp.values")}</h2></div>
+        <h3>${this.t("exp.range")}</h3>
+        <div class="range">${presets}</div>
+        <div class="exp-row">
+          <label>${this.t("exp.from")} <input type="datetime-local" data-exp="start" value="${esc(x.start)}"></label>
+          <label>${this.t("exp.to")} <input type="datetime-local" data-exp="end" value="${esc(x.end)}"></label>
+        </div>
+        <div class="exp-row">
+          <label>${this.t("exp.format")} <select data-exp="format">${opt("csv", x.format, "CSV")}${opt("json", x.format, "JSON")}</select></label>
+          <label>${this.t("exp.interval")} <select data-exp="interval" ${x.format === "json" ? "disabled" : ""}>${opt("300", x.interval, this.t("exp.m5"))}${opt("900", x.interval, this.t("exp.m15"))}${opt("3600", x.interval, this.t("exp.h1"))}</select></label>
+          <label>${this.t("exp.source")} <select data-exp="source">${opt("auto", x.source, this.t("exp.auto"))}${opt("states", x.source, this.t("exp.states"))}${opt("statistics", x.source, this.t("exp.statistics"))}</select></label>
+        </div>
+        <p class="hint">${retention}${x.format === "json" ? ` ${this.t("exp.intervalCsvOnly")}` : ""}</p>
+        <h3>${this.t("exp.series")}</h3>
+        ${list}
+        <button class="primary" data-action="exp-series" ${x.busy || !x.loaded ? "disabled" : ""}>${seriesBusy ? this.t("exp.downloading") : this.t("exp.download")}</button>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>${this.t("exp.more")}</h2></div>
+        ${moreBtn("learning", "learning")}
+        ${moreBtn("changelog", "changelog")}
+      </div>`;
+  }
+
   _renderLog() {
     const entries = this._changelog;
     if (!entries) return `<div class="card">${this.t("loading")}</div>`;
@@ -1690,6 +1914,12 @@ const STYLE = `
   .illu-curve { fill:none; stroke: var(--primary-color); stroke-width: 3; }
   .illu-start { stroke:#e53935; stroke-dasharray: 6 4; } .illu-stop { stroke:#43a047; stroke-dasharray: 6 4; }
   .illu-confirm { fill:#fb8c00; } .illu-run { fill: var(--primary-color); } .illu-pause { fill:#9e9e9e; }
+  .exp-row { display:flex; flex-wrap:wrap; align-items:center; gap: 12px; margin: 8px 0; }
+  .exp-row label { display:flex; align-items:center; gap: 6px; font-size: 13px; }
+  .exp-row input, .exp-row select { padding: 6px; border-radius: 6px; border: 1px solid var(--divider-color, #ccc); background: var(--card-background-color); color: var(--primary-text-color); font: inherit; }
+  .exp-items { display:grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 16px; }
+  .exp-item { display:flex; align-items:center; gap: 6px; font-size: 13px; }
+  .exp-group .card-head h3 { margin: 12px 0 4px; }
   @media (max-width: 600px) { .timer { grid-template-columns: 1fr; } .content { padding: 8px; } }
 `;
 
