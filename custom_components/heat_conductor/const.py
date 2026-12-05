@@ -58,6 +58,8 @@ CONF_COMPENSATION: Final = "compensation"
 CONF_SOLAR_GAIN: Final = "solar_gain"
 CONF_USAGE_ENTITIES: Final = "usage_entities"
 CONF_CURVE_REFERENCE: Final = "curve_reference"
+CONF_COVERS: Final = "covers"
+CONF_FACADE_AZIMUTH: Final = "facade_azimuth"
 
 # Control parameters (stored in options, in user-facing units)
 CONF_START_THRESHOLD: Final = "start_threshold"
@@ -225,6 +227,32 @@ NETWORK_DEFAULTS: Final[dict[str, float | bool]] = {
     CONF_CO_HEAT_MAX_PER_DAY: 6,  # co-heats per room and day
 }
 
+# Shutter control (stored in options; defaults of new rooms and tuning)
+CONF_SHUTTER_CLOSE_TEMP: Final = "shutter_close_temp"
+CONF_SHUTTER_OPEN_TEMP: Final = "shutter_open_temp"
+CONF_SHUTTER_CLOSE_POSITION: Final = "shutter_close_position"
+CONF_SHUTTER_WIND_THRESHOLD: Final = "shutter_wind_threshold"
+CONF_SHUTTER_WIND_OFFSET: Final = "shutter_wind_offset"
+CONF_SHUTTER_SUN_MIN_ELEVATION: Final = "shutter_sun_min_elevation"
+CONF_SHUTTER_SUN_TOLERANCE: Final = "shutter_sun_tolerance"
+CONF_SHUTTER_SUN_MIN_RATIO: Final = "shutter_sun_min_ratio"
+# Times of day ("HH:MM", options like night_start; not part of ALL_DEFAULTS)
+CONF_SHUTTER_EVENING: Final = "shutter_evening"
+CONF_SHUTTER_MORNING: Final = "shutter_morning"
+DEFAULT_SHUTTER_EVENING: Final = "20:00"
+DEFAULT_SHUTTER_MORNING: Final = "07:00"
+
+SHUTTER_DEFAULTS: Final[dict[str, float | bool]] = {
+    CONF_SHUTTER_CLOSE_TEMP: 0.0,  # °C outdoor below which shutters close
+    CONF_SHUTTER_OPEN_TEMP: 3.0,  # °C outdoor above which they open again
+    CONF_SHUTTER_CLOSE_POSITION: 0,  # % position when closed (10 = ventilation slit)
+    CONF_SHUTTER_WIND_THRESHOLD: 30.0,  # km/h forecast wind that raises the thresholds
+    CONF_SHUTTER_WIND_OFFSET: 1.5,  # K added to the thresholds in wind
+    CONF_SHUTTER_SUN_MIN_ELEVATION: 10.0,  # ° sun elevation for solar gain
+    CONF_SHUTTER_SUN_TOLERANCE: 70.0,  # ° deviation from the facade azimuth
+    CONF_SHUTTER_SUN_MIN_RATIO: 30,  # % of the PV reference power
+}
+
 ALL_DEFAULTS: Final[dict[str, float | bool]] = {
     **PARAMETER_DEFAULTS,
     **ENERGY_DEFAULTS,
@@ -234,4 +262,5 @@ ALL_DEFAULTS: Final[dict[str, float | bool]] = {
     **SLEEP_DEFAULTS,
     **LEARNING_DEFAULTS,
     **NETWORK_DEFAULTS,
+    **SHUTTER_DEFAULTS,
 }

@@ -52,6 +52,11 @@ SWITCHES: tuple[HeatConductorSwitchDescription, ...] = (
         set_fn=lambda c, v: c.async_set_learned_schedule(v),
     ),
     HeatConductorSwitchDescription(
+        key="shutter_control",
+        value_fn=lambda s: s.shutter_control_enabled,
+        set_fn=lambda c, v: c.async_set_shutter_control(v),
+    ),
+    HeatConductorSwitchDescription(
         key="heat_network",
         value_fn=lambda s: s.network_enabled,
         set_fn=lambda c, v: c.async_set_network(v),
@@ -68,6 +73,11 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(SettingsSwitch(coordinator, d) for d in SWITCHES)
     for room in coordinator.rooms:
+        if room.covers:
+            async_add_entities(
+                [RoomShutterSwitch(coordinator, room, key) for key in SHUTTER_SWITCHES],
+                config_subentry_id=room.room_id,
+            )
         if room.kind is not RoomKind.REGULATED:
             continue
         entities: list[SwitchEntity] = []
@@ -77,6 +87,9 @@ async def async_setup_entry(
             entities.append(RoomCoHeatSwitch(coordinator, room))
         if entities:
             async_add_entities(entities, config_subentry_id=room.room_id)
+
+
+SHUTTER_SWITCHES = {"shutter_automation": "enabled", "shutter_use_sun": "use_sun"}
 
 
 class SettingsSwitch(HeatConductorEntity, SwitchEntity):
@@ -151,3 +164,38 @@ class RoomUsageSwitch(RoomEntity, SwitchEntity):
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Ignore the activity sensors."""
         await self.coordinator.async_set_room_usage(self.room.room_id, False)
+
+
+class RoomShutterSwitch(RoomEntity, SwitchEntity):
+    """Shutter automation or sun use of a room."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: HeatConductorCoordinator, room: RoomConfig, key: str) -> None:
+        super().__init__(coordinator, room, key)
+        self._field = SHUTTER_SWITCHES[key]
+
+    @property
+    def available(self) -> bool:
+        """Settings do not depend on the evaluation of the room."""
+        return self.coordinator.last_update_success
+
+    @property
+    def is_on(self) -> bool:
+        """Return the setting."""
+        return bool(
+            getattr(self.coordinator.engine.shutter_runtime(self.room.room_id), self._field)
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Show which covers are controlled."""
+        return {"covers": list(self.room.covers)}
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Enable the setting."""
+        await self.coordinator.async_set_room_shutter(self.room.room_id, self._field, True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Disable the setting."""
+        await self.coordinator.async_set_room_shutter(self.room.room_id, self._field, False)

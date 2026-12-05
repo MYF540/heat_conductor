@@ -46,7 +46,7 @@ const I18N = {
       start_stop: "Start und Stopp", cycle_protection: "Takt-Schutz", heating_limit: "Heizgrenze und Frost",
       safety: "Sicherheit", sensors: "Sensorik", energy: "Energie und Gas",
       room_control: "Raumsteuerung", usage: "Nutzungserkennung", sleep: "Nacht und Schlaf", vacation: "Urlaub",
-      learning: "Lernen und Vorausschau", network: "Wärmeverbund",
+      learning: "Lernen und Vorausschau", network: "Wärmeverbund", shutters: "Rollläden",
     },
     network: "Wärmeverbund",
     networkIntro: "Jede Freigabe wird für möglichst viele Räume genutzt: Räume, die bald selbst Wärme bräuchten, heizen mit, weitere Räume öffnen, solange der Kessel zu wenig Wärme loswird, und nach der Freigabe geht die Restwärme in die Räume.",
@@ -115,6 +115,7 @@ const I18N = {
     realBurner: "Echter Brenner", minutes: "min",
     simChart: "Bedarf und Anforderung",
     inUse: "Nutzung", used: "genutzt", unused: "frei",
+    shutter: "Rollladen", shutterQuiet: "ruhig bis",
     scheduleTitle: "Anwesenheit und vorausschauend heizen",
     scheduleIntro: "HeatConductor lernt, wann jemand zu Hause ist. Mit „Vorausschauend heizen“ wird daraus eine Vorhersage: Vor der erwarteten Ankunft wird rechtzeitig vorgeheizt, wer früher kommt, bekommt sofort Wärme, und kommt niemand, geht die Heizung nach einer Wartezeit auf Eco. Räume mit eigenem Zeitplan-Helfer folgen weiter ihrem Zeitplan.",
     daysObserved: "Beobachtete Tage",
@@ -177,7 +178,7 @@ const I18N = {
       start_stop: "Start and stop", cycle_protection: "Cycle protection", heating_limit: "Heating limit and frost",
       safety: "Safety", sensors: "Sensors", energy: "Energy and gas",
       room_control: "Room control", usage: "Usage detection", sleep: "Night and sleep", vacation: "Vacation",
-      learning: "Learning and anticipation", network: "Heat network",
+      learning: "Learning and anticipation", network: "Heat network", shutters: "Shutters",
     },
     network: "Heat network",
     networkIntro: "Every release is used for as many rooms as makes sense: rooms that would soon need heat are heated along, further rooms open while the boiler cannot get rid of enough heat, and after the release the residual heat goes into the rooms.",
@@ -244,6 +245,7 @@ const I18N = {
     starts: "Starts", runtime: "Run time (min)", deficitShare: "Time with deficit > 0.5 K",
     realBurner: "Real burner", minutes: "min", simChart: "Demand and request",
     inUse: "Usage", used: "in use", unused: "free",
+    shutter: "Shutter", shutterQuiet: "quiet until",
     scheduleTitle: "Presence and predictive heating",
     scheduleIntro: "HeatConductor learns when somebody is at home. With \u201cPredictive heating\u201d this becomes a prediction: rooms are preheated in time for the expected arrival, whoever comes early gets heat at once, and if nobody comes heating goes back to eco after a waiting time. Rooms with their own schedule helper keep following it.",
     daysObserved: "Days observed",
@@ -342,6 +344,14 @@ const PARAM_TEXT = {
     default_sink: ["Offene Heizkörper ohne Lernwerte", "Voll offene Heizkörper, die der Kessel für die Ziel-Brennerlaufzeit braucht, solange das noch nicht gelernt ist.", "Mehr Räume heizen mit, solange nichts gelernt ist."],
     bundle_wait: ["Start bündeln, höchstens warten", "Reicht die offene Heizfläche nicht und braucht ein weiterer Raum bald Wärme, wartet der Start so lange auf ihn. 0 schaltet das Bündeln aus.", "Weniger Starts, aber der erste Raum wartet länger auf Wärme."],
     co_heat_max_per_day: ["Mitheizen je Raum und Tag höchstens", "Schont Batterien und Funk: jedes Mitheizen kostet zwei Befehle je Thermostat.", "Mehr Mitheizen möglich, mehr Funkverkehr."],
+    shutter_close_temp: ["Rollläden schließen unter", "Fällt die geglättete Außentemperatur unter diesen Wert, schließen die Rollläden (Anfangswert neuer Räume, je Raum änderbar).", "Rollläden schließen schon bei milderem Wetter."],
+    shutter_open_temp: ["Rollläden öffnen über", "Über diesem Wert öffnen die Rollläden wieder (Anfangswert neuer Räume). Dazwischen bleibt der letzte Wunsch bestehen.", "Rollläden bleiben länger zu."],
+    shutter_close_position: ["Position wenn geschlossen", "0 % ganz zu, z. B. 10 % lässt einen Lüftungsspalt (Anfangswert neuer Räume).", "Rollläden bleiben weiter offen."],
+    shutter_wind_threshold: ["Windgrenze", "Ist in den nächsten 12 h Wind in dieser Stärke vorhergesagt, steigen Schließ- und Öffnungsgrenze.", "Wind zählt erst bei stärkerem Wind."],
+    shutter_wind_offset: ["Zuschlag bei Wind", "So viele Kelvin werden bei Wind auf die Grenzen addiert, weil der Raum dann schneller auskühlt.", "Bei Wind schließen die Rollläden früher."],
+    shutter_sun_min_elevation: ["Mindest-Sonnenhöhe", "Ab dieser Sonnenhöhe scheint die Sonne nutzbar auf die Fassade; die Rollläden bleiben dann auch bei Frost offen.", "Die Sonne wird erst später genutzt."],
+    shutter_sun_tolerance: ["Fassaden-Toleranz", "So weit darf die Sonne seitlich von der Fassadenrichtung des Raums abweichen.", "Die Sonne wird auch bei schrägem Einfall genutzt."],
+    shutter_sun_min_ratio: ["Mindest-Sonnenstärke (PV)", "Ist eine PV-Leistung eingerichtet, muss sie so viel Prozent der PV-Spitzenleistung erreichen, sonst gilt es als bewölkt.", "Die Sonne wird erst bei klarem Himmel genutzt."],
     solar_reference: ["PV-Spitzenleistung (Sonnen-Proxy)", "Räume mit Sonnengewinnen ignorieren ihr Defizit ab 40 % dieser Leistung. 0 = aus.", "Sonnen-Proxy greift erst bei stärkerer Sonne."],
   },
   en: {
@@ -407,6 +417,14 @@ const PARAM_TEXT = {
     default_sink: ["Open radiators without learned values", "Fully open radiators the boiler needs for the target burner run, until this is learned.", "More rooms are heated along while nothing is learned."],
     bundle_wait: ["Bundle starts, wait at most", "If the open heating surface is too small and another room needs heat soon, the start waits this long for it. 0 turns bundling off.", "Fewer starts, but the first room waits longer for heat."],
     co_heat_max_per_day: ["Co-heats per room and day at most", "Saves batteries and radio: every co-heat costs two commands per thermostat.", "More co-heating possible, more radio traffic."],
+    shutter_close_temp: ["Close shutters below", "If the smoothed outdoor temperature falls below this value the shutters close (initial value of new rooms, adjustable per room).", "Shutters close in milder weather already."],
+    shutter_open_temp: ["Open shutters above", "Above this value the shutters open again (initial value of new rooms). In between the last wish stays.", "Shutters stay closed longer."],
+    shutter_close_position: ["Position when closed", "0 % is fully closed, e.g. 10 % leaves a ventilation slit (initial value of new rooms).", "Shutters stay more open."],
+    shutter_wind_threshold: ["Wind limit", "If wind of this strength is forecast for the next 12 h the close and open thresholds rise.", "Wind only counts at stronger wind."],
+    shutter_wind_offset: ["Wind offset", "This many kelvin are added to the thresholds in wind, because the room cools faster.", "Shutters close earlier in wind."],
+    shutter_sun_min_elevation: ["Minimum sun elevation", "From this elevation the sun shines usefully on the facade; shutters stay open in frost then.", "The sun is used later."],
+    shutter_sun_tolerance: ["Facade tolerance", "How far the sun may deviate sideways from the facade direction of the room.", "The sun is used at oblique angles too."],
+    shutter_sun_min_ratio: ["Minimum sun strength (PV)", "With PV power configured it has to reach this percentage of the PV peak power, otherwise it counts as overcast.", "The sun is only used under a clear sky."],
     solar_reference: ["PV peak power (sun proxy)", "Rooms with solar gains ignore their deficit above 40 % of this power. 0 = off.", "Sun proxy only reacts to stronger sun."],
   },
 };
@@ -463,6 +481,25 @@ const SOURCE_TEXT = {
     optimum_start: "Optimum start", usage_active: "Room in use", usage_idle: "Room unused",
     sleep: "Night setback", present: "Somebody home", arrival_expected: "Arrival expected",
     wake_preheat: "Warming up before getting up",
+  },
+};
+
+const SHUTTER_TEXT = {
+  de: {
+    wish: { open: "auf", closed: "zu", hold: "unverändert" },
+    reason: {
+      frost: "Frost", warm: "mild", evening_frost: "Frost erwartet", quiet: "Ruhezeit", sun: "Sonne",
+      window_open: "Fenster offen", manual: "von Hand", disabled: "aus", no_data: "keine Daten",
+      not_ours: "war schon zu", unavailable: "nicht erreichbar", idle: "—",
+    },
+  },
+  en: {
+    wish: { open: "open", closed: "closed", hold: "unchanged" },
+    reason: {
+      frost: "frost", warm: "mild", evening_frost: "frost expected", quiet: "quiet period", sun: "sun",
+      window_open: "window open", manual: "by hand", disabled: "off", no_data: "no data",
+      not_ours: "was closed already", unavailable: "unavailable", idle: "—",
+    },
   },
 };
 
@@ -1050,6 +1087,14 @@ class HeatConductorPanel extends HTMLElement {
       if (!r.usage_entities || r.usage_enabled === false || r.in_use === null || r.in_use === undefined) return "<td>–</td>";
       return `<td>${r.in_use ? this.t("used") : this.t("unused")}</td>`;
     };
+    const showShutters = s.rooms.some((r) => r.covers > 0);
+    const shutterCell = (r) => {
+      if (!showShutters) return "";
+      if (!r.shutter) return "<td>–</td>";
+      const txt = SHUTTER_TEXT[lang];
+      const quiet = r.shutter.quiet_until ? `<div class="muted">${this.t("shutterQuiet")} ${esc(new Date(r.shutter.quiet_until).toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }))}</div>` : "";
+      return `<td>${esc(this.t("shutter"))}: <b>${esc(txt.wish[r.shutter.wish] || r.shutter.wish)}</b> (${esc(txt.reason[r.shutter.reason] || r.shutter.reason)})${quiet}</td>`;
+    };
     const net = s.network;
     const plans = new Map((net ? net.rooms : []).map((p) => [p.room_id, p]));
     const coHeatCell = (r) => {
@@ -1074,6 +1119,7 @@ class HeatConductorPanel extends HTMLElement {
         <td>${fmt(r.weight, 1)}</td>
         ${usageCell(r)}
         ${coHeatCell(r)}
+        ${shutterCell(r)}
         <td>${esc(ROOM_STATUS_TEXT[lang][r.status] || r.status || "–")}</td>
       </tr>`).join("");
 
@@ -1096,7 +1142,7 @@ class HeatConductorPanel extends HTMLElement {
       <div class="card">
         <h2>${this.t("rooms")}</h2>
         <div class="scroll"><table>
-          <thead><tr><th>${this.t("room")}</th><th>${this.t("temp")}</th><th>${this.t("target")}</th><th>${this.t("source")}</th><th>${this.t("valve")}</th><th>${this.t("deficit")}</th><th>${this.t("demand")}</th><th>${this.t("weight")}</th>${showUsage ? `<th>${this.t("inUse")}</th>` : ""}${net ? `<th>${this.t("coHeat")}</th>` : ""}<th>${this.t("status")}</th></tr></thead>
+          <thead><tr><th>${this.t("room")}</th><th>${this.t("temp")}</th><th>${this.t("target")}</th><th>${this.t("source")}</th><th>${this.t("valve")}</th><th>${this.t("deficit")}</th><th>${this.t("demand")}</th><th>${this.t("weight")}</th>${showUsage ? `<th>${this.t("inUse")}</th>` : ""}${net ? `<th>${this.t("coHeat")}</th>` : ""}${showShutters ? `<th>${this.t("shutter")}</th>` : ""}<th>${this.t("status")}</th></tr></thead>
           <tbody>${rows}</tbody>
         </table></div>
       </div>

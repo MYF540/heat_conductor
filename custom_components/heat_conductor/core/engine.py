@@ -41,6 +41,16 @@ from .setpoint import (
     plan_trv,
     preheat_lead,
 )
+from .shutters import (
+    ForecastPoint,
+    RoomShutterDecision,
+    ShutterCommand,
+    ShutterController,
+    ShutterEnvironment,
+    ShutterParams,
+    ShutterRoomInput,
+    ShutterRuntime,
+)
 from .sleep import SleepParams, SleepState, SleepTracker
 from .stats import DailyRuntime, RuntimeSnapshot
 from .vacation import AutoVacation, VacationParams
@@ -99,6 +109,11 @@ class EngineSnapshot:
     boiler_flow_temperature: Reading | None = None
     boiler_return_temperature: Reading | None = None
     sleep_sensor: bool | None = None
+    shutter_rooms: tuple[ShutterRoomInput, ...] = ()
+    shutter_control_enabled: bool = False
+    sun_elevation: float | None = None
+    sun_azimuth: float | None = None
+    forecast_points: tuple[ForecastPoint, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +147,8 @@ class EngineResult:
     manual_overrides: tuple[str, ...] = field(default=())
     diagnosis: BoilerDiagnosis = field(default_factory=BoilerDiagnosis)
     network: NetworkState = field(default_factory=NetworkState)
+    shutters: tuple[RoomShutterDecision, ...] = ()
+    shutter_commands: tuple[ShutterCommand, ...] = ()
 
     def room(self, room_id: str) -> RoomDemand | None:
         """Return the evaluated room with the given id."""
@@ -140,6 +157,10 @@ class EngineResult:
     def setpoint(self, room_id: str) -> RoomSetpoint | None:
         """Return the setpoint decision of a room."""
         return next((s for s in self.setpoints if s.room_id == room_id), None)
+
+    def shutter(self, room_id: str) -> RoomShutterDecision | None:
+        """Return the shutter decision of a room."""
+        return next((s for s in self.shutters if s.room_id == room_id), None)
 
 
 class HeatingEngine:
@@ -154,6 +175,7 @@ class HeatingEngine:
         vacation_params: VacationParams | None = None,
         sleep_params: SleepParams | None = None,
         network_params: NetworkParams | None = None,
+        shutter_params: ShutterParams | None = None,
     ) -> None:
         self.params = params
         self.network_params = network_params or NetworkParams()
@@ -165,6 +187,9 @@ class HeatingEngine:
         self.diagnosis = DiagnosisTracker()
         self.sleep_params = sleep_params or SleepParams()
         self.sleep = SleepTracker()
+        self.shutter_params = shutter_params or ShutterParams()
+        self.shutters = ShutterController(self.shutter_params)
+        self.shutter_runtime_by_room: dict[str, ShutterRuntime] = {}
         self.boiler = BoilerController(params)
         self.outdoor_smoother = ExponentialSmoother(params.outdoor_smoothing)
         self.boiler_stats = DailyRuntime()
@@ -184,6 +209,7 @@ class HeatingEngine:
         vacation_params: VacationParams | None = None,
         sleep_params: SleepParams | None = None,
         network_params: NetworkParams | None = None,
+        shutter_params: ShutterParams | None = None,
     ) -> None:
         """Apply changed parameters without losing state."""
         self.params = params
@@ -200,6 +226,15 @@ class HeatingEngine:
             self.sleep_params = sleep_params
         if network_params is not None:
             self.network_params = network_params
+        if shutter_params is not None:
+            self.shutter_params = shutter_params
+            self.shutters.update_params(shutter_params)
+
+    def shutter_runtime(self, room_id: str) -> ShutterRuntime:
+        """Shutter settings and state of a room (created with defaults)."""
+        if room_id not in self.shutter_runtime_by_room:
+            self.shutter_runtime_by_room[room_id] = ShutterRuntime.from_params(self.shutter_params)
+        return self.shutter_runtime_by_room[room_id]
 
     def runtime(self, room_id: str) -> RoomRuntime:
         """Settings and runtime state of a room (created with defaults)."""
@@ -284,6 +319,21 @@ class HeatingEngine:
                 occupancy = "expected"
             else:
                 occupancy = "away"
+
+        shutters = self.shutters.evaluate(
+            snap.shutter_rooms,
+            ShutterEnvironment(
+                now=now,
+                outdoor=outdoor.value,
+                forecast=snap.forecast_points,
+                sun_elevation=snap.sun_elevation,
+                sun_azimuth=snap.sun_azimuth,
+                solar_ratio=solar_ratio,
+                sleep=sleep,
+            ),
+            {room.room_id: self.shutter_runtime(room.room_id) for room in snap.shutter_rooms},
+            snap.shutter_control_enabled,
+        )
 
         controls = {c.room_id: c for c in snap.room_controls}
         room_control_active = snap.room_control_enabled and snap.automation_enabled
@@ -622,6 +672,8 @@ class HeatingEngine:
             manual_overrides=tuple(manual),
             diagnosis=diagnosis,
             network=network,
+            shutters=shutters,
+            shutter_commands=tuple(c for d in shutters for c in d.commands),
         )
 
     # -- heat network ---------------------------------------------------------
@@ -706,6 +758,13 @@ class HeatingEngine:
             "diagnosis": self.diagnosis.to_dict(),
             "sleep": self.sleep.to_dict(),
             "network": self.network.to_dict(),
+            "shutters": {
+                "controller": self.shutters.to_dict(),
+                "rooms": {
+                    room_id: runtime.to_dict()
+                    for room_id, runtime in self.shutter_runtime_by_room.items()
+                },
+            },
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -731,6 +790,12 @@ class HeatingEngine:
         self.diagnosis.restore(data.get("diagnosis"))
         self.sleep.restore(data.get("sleep"))
         self.network.restore(data.get("network"))
+        shutters = data.get("shutters") or {}
+        self.shutters.restore(shutters.get("controller"))
+        self.shutter_runtime_by_room = {
+            room_id: ShutterRuntime.from_dict(room, self.shutter_params)
+            for room_id, room in (shutters.get("rooms") or {}).items()
+        }
 
 
 def _comfort_period(

@@ -32,10 +32,12 @@ from .const import (
     CONF_CLIMATES,
     CONF_COMPENSATION,
     CONF_CONDENSING_RETURN_LIMIT,
+    CONF_COVERS,
     CONF_CURVE_REFERENCE,
     CONF_DEFICIT_FULL_SCALE,
     CONF_DUTY_CYCLE,
     CONF_END_AFTER_BURNER_CYCLE,
+    CONF_FACADE_AZIMUTH,
     CONF_FINISH_BURNER_CYCLE,
     CONF_FINISH_TIMEOUT,
     CONF_FLOW_SETPOINT,
@@ -61,6 +63,8 @@ from .const import (
     CONF_ROOM_KIND,
     CONF_ROOM_TEMPERATURE,
     CONF_SCHEDULE,
+    CONF_SHUTTER_EVENING,
+    CONF_SHUTTER_MORNING,
     CONF_SLEEP_SENSOR,
     CONF_SOLAR_GAIN,
     CONF_SOLAR_POWER,
@@ -75,6 +79,8 @@ from .const import (
     CONF_WEIGHT,
     CONF_WINDOWS,
     CONF_Z_FACTOR,
+    DEFAULT_SHUTTER_EVENING,
+    DEFAULT_SHUTTER_MORNING,
     DOMAIN,
     ENERGY_DEFAULTS,
     PARAMETER_DEFAULTS,
@@ -195,6 +201,7 @@ ENERGY_SCHEMA = vol.Schema(
 
 
 SLEEP_KEYS = (CONF_SLEEP_SENSOR, CONF_NIGHT_START, CONF_NIGHT_END)
+SHUTTER_KEYS = (CONF_SHUTTER_EVENING, CONF_SHUTTER_MORNING)
 
 
 def _group_schema(group: str) -> vol.Schema:
@@ -222,6 +229,14 @@ SLEEP_SCHEMA = vol.Schema(
         vol.Optional(CONF_NIGHT_END): selector.TimeSelector(),
     }
 ).extend(_group_schema("sleep").schema)
+
+
+SHUTTER_SCHEMA = vol.Schema(
+    {
+        vol.Optional(CONF_SHUTTER_EVENING): selector.TimeSelector(),
+        vol.Optional(CONF_SHUTTER_MORNING): selector.TimeSelector(),
+    }
+).extend(_group_schema("shutters").schema)
 
 
 def _validate_entities(user_input: dict[str, Any]) -> dict[str, str]:
@@ -297,6 +312,7 @@ class HeatConductorOptionsFlow(OptionsFlow):
                 "vacation",
                 "learning",
                 "network",
+                "shutters",
             ],
         )
 
@@ -381,6 +397,25 @@ class HeatConductorOptionsFlow(OptionsFlow):
         """Edit the heat network: co-heating, residual heat and bundling."""
         return await self._group_step("network", user_input)
 
+    async def async_step_shutters(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Edit the shutter control: defaults of new rooms, evening and morning, tuning."""
+        if user_input is not None:
+            merged = {k: v for k, v in self.config_entry.options.items() if k not in SHUTTER_KEYS}
+            merged.update({k: v for k, v in user_input.items() if v not in (None, "")})
+            return self.async_create_entry(data=merged)
+        current = {
+            CONF_SHUTTER_EVENING: DEFAULT_SHUTTER_EVENING,
+            CONF_SHUTTER_MORNING: DEFAULT_SHUTTER_MORNING,
+            **ALL_DEFAULTS,
+            **self.config_entry.options,
+        }
+        return self.async_show_form(
+            step_id="shutters",
+            data_schema=self.add_suggested_values_to_schema(SHUTTER_SCHEMA, current),
+        )
+
     async def _group_step(self, group: str, user_input: dict[str, Any] | None) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(data={**self.config_entry.options, **user_input})
@@ -410,6 +445,8 @@ ROOM_SCHEMA = vol.Schema(
             ["binary_sensor", "media_player", "switch", "input_boolean", "light", "device_tracker"],
             multiple=True,
         ),
+        vol.Optional(CONF_COVERS, default=[]): _entity("cover", multiple=True),
+        vol.Optional(CONF_FACADE_AZIMUTH): _number(0, 359, 1, "°"),
         vol.Required(CONF_COMPENSATION, default=True): selector.BooleanSelector(),
         vol.Required(CONF_SOLAR_GAIN, default=False): selector.BooleanSelector(),
         vol.Required(CONF_CURVE_REFERENCE, default=True): selector.BooleanSelector(),

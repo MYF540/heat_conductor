@@ -13,16 +13,21 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.climate import ATTR_CURRENT_TEMPERATURE, HVACMode
+from homeassistant.components.cover import ATTR_CURRENT_POSITION
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import (
     ATTR_TEMPERATURE,
     ATTR_UNIT_OF_MEASUREMENT,
     PERCENTAGE,
+    STATE_CLOSED,
+    STATE_CLOSING,
     STATE_HOME,
     STATE_IDLE,
     STATE_NOT_HOME,
     STATE_OFF,
     STATE_ON,
+    STATE_OPEN,
+    STATE_OPENING,
     STATE_STANDBY,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
@@ -44,8 +49,10 @@ from .const import (
     CONF_BURNER_SENSOR,
     CONF_CLIMATES,
     CONF_COMPENSATION,
+    CONF_COVERS,
     CONF_CURVE_REFERENCE,
     CONF_DUTY_CYCLE,
+    CONF_FACADE_AZIMUTH,
     CONF_FLOW_SETPOINT,
     CONF_FLOW_TEMPERATURE,
     CONF_GAS_FLOW,
@@ -73,6 +80,7 @@ from .core.demand import RoomInput
 from .core.engine import EngineSnapshot, RoomControlInput
 from .core.models import MISSING, OperatingMode, Reading, RoomKind
 from .core.setpoint import TrvInput
+from .core.shutters import CoverInput, ForecastPoint, ShutterRoomInput
 
 type StateGetter = Callable[[str], State | None]
 
@@ -112,6 +120,8 @@ class RoomConfig:
     solar_gain: bool = False
     usage_entities: tuple[str, ...] = field(default=())
     curve_reference: bool = True
+    covers: tuple[str, ...] = field(default=())
+    facade_azimuth: float | None = None
 
     @classmethod
     def from_subentry(cls, subentry: ConfigSubentry) -> RoomConfig:
@@ -131,16 +141,21 @@ class RoomConfig:
             solar_gain=bool(data.get(CONF_SOLAR_GAIN, False)),
             usage_entities=tuple(data.get(CONF_USAGE_ENTITIES, [])),
             curve_reference=bool(data.get(CONF_CURVE_REFERENCE, True)),
+            covers=tuple(data.get(CONF_COVERS, [])),
+            facade_azimuth=_to_float(data.get(CONF_FACADE_AZIMUTH)),
         )
 
     @property
     def entity_ids(self) -> set[str]:
         """All entities this room depends on."""
-        ids = {*self.climates, *self.valves, *self.windows, *self.usage_entities}
+        ids = {*self.climates, *self.valves, *self.windows, *self.usage_entities, *self.covers}
         for entity_id in (self.room_temperature, self.schedule):
             if entity_id:
                 ids.add(entity_id)
         return ids
+
+
+SUN_ENTITY = "sun.sun"
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,9 +226,16 @@ class EntityConfig:
         return self.gas_flow is not None or self.gas_meter is not None
 
     @property
+    def has_covers(self) -> bool:
+        """Whether any room has shutters."""
+        return any(room.covers for room in self.rooms)
+
+    @property
     def tracked_entities(self) -> set[str]:
         """All input entities."""
         ids: set[str] = {*self.outdoor_sensors, *self.presence}
+        if self.has_covers:
+            ids.add(SUN_ENTITY)
         for entity_id in (
             self.boiler_switch,
             self.flow_temperature,
@@ -253,6 +275,8 @@ class ControlState:
     network_enabled: bool = False
     forecast_6h: float | None = None
     forecast_12h: float | None = None
+    forecast_points: tuple[ForecastPoint, ...] = ()
+    shutter_control_enabled: bool = False
 
 
 class InputReader:
@@ -344,6 +368,28 @@ class InputReader:
             return MISSING
         return self._reading(state, _to_float(state.attributes.get(attribute)))
 
+    def cover(self, entity_id: str) -> CoverInput:
+        """Position (0 closed .. 100 open) and movement of a cover."""
+        state = self._get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return CoverInput(entity_id, None, available=False)
+        moving = state.state in (STATE_OPENING, STATE_CLOSING)
+        position = _to_float(state.attributes.get(ATTR_CURRENT_POSITION))
+        if position is None:
+            # Without position support: open = 100, closed = 0.
+            position = {STATE_OPEN: 100.0, STATE_CLOSED: 0.0}.get(state.state)
+        return CoverInput(entity_id, position, moving=moving)
+
+    def sun(self) -> tuple[float | None, float | None]:
+        """(elevation, azimuth) of the sun in degrees."""
+        state = self._get(SUN_ENTITY)
+        if state is None:
+            return None, None
+        return (
+            _to_float(state.attributes.get("elevation")),
+            _to_float(state.attributes.get("azimuth")),
+        )
+
     def activity(self, entity_ids: tuple[str, ...]) -> bool | None:
         """Is the room in use? None if nothing is configured or known."""
         known = [s for e in entity_ids if (s := self.state(e)) is not None]
@@ -378,6 +424,7 @@ def build_snapshot(
     """Assemble all inputs of one evaluation."""
     rooms: list[RoomInput] = []
     controls: list[RoomControlInput] = []
+    shutter_rooms: list[ShutterRoomInput] = []
     for room in config.rooms:
         climate_states = [reader.state(e) for e in room.climates]
         rooms.append(
@@ -397,6 +444,15 @@ def build_snapshot(
                 windows_open=tuple(reader.binary(e) for e in room.windows),
             )
         )
+        if room.covers:
+            shutter_rooms.append(
+                ShutterRoomInput(
+                    room_id=room.room_id,
+                    covers=tuple(reader.cover(e) for e in room.covers),
+                    window_open=any(reader.binary(e) is True for e in room.windows),
+                    facade_azimuth=room.facade_azimuth,
+                )
+            )
         if room.kind is RoomKind.REGULATED:
             schedule_on, next_on, schedule_ends = reader.schedule(room.schedule)
             controls.append(
@@ -428,6 +484,7 @@ def build_snapshot(
                 )
             )
 
+    sun_elevation, sun_azimuth = reader.sun() if shutter_rooms else (None, None)
     return EngineSnapshot(
         now=now,
         rooms=tuple(rooms),
@@ -472,6 +529,11 @@ def build_snapshot(
         if config.boiler_return_temperature
         else None,
         sleep_sensor=reader.binary(config.sleep_sensor) if config.sleep_sensor else None,
+        shutter_rooms=tuple(shutter_rooms),
+        shutter_control_enabled=control.shutter_control_enabled,
+        sun_elevation=sun_elevation,
+        sun_azimuth=sun_azimuth,
+        forecast_points=control.forecast_points,
     )
 
 
