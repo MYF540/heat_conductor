@@ -64,6 +64,10 @@ Lernfunktionen und nachvollziehbaren Entscheidungen im eigenen Panel.
   Urlaubsmodus und beendet ihn drei Stunden nach der Rückkehr; währenddessen wird nicht gelernt
 - Jeder Wert mit Anzahl Messungen und Streuung
 
+**Rollläden**
+- **Rollladensteuerung:** Rollläden schließen bei Frost und öffnen wieder, aber nur die, die vorher
+  offen waren; wird nachts Frost erwartet, schließen sie schon abends statt mitten in der Nacht
+
 **Panel „HeatConductor“ in der Seitenleiste**
 - *Übersicht:* Zustandsautomat, Grund, Zeitschutz, Räume, Verläufe (24 h / 7 Tage)
 - *Parameter:* jeder Parameter erklärt, mit Wirkung, Standard, Bereich; Änderungen wirken sofort
@@ -189,6 +193,48 @@ Erkennung lässt sich abschalten (*Konfigurieren → Urlaub*).
 - Ein kurzer Besuch beendet den Urlaub nicht, weil erst die Rückkehrzeit ablaufen muss.
 - **Während eines Urlaubs lernt HeatConductor keinen Zeitplan.** Sonst würden zwei Wochen
   Abwesenheit den Anwesenheitsplan verwässern.
+
+### Rollläden
+
+HeatConductor schließt Rollläden bei Frost, um Heizenergie zu sparen, und öffnet sie wieder, wenn
+es wärmer ist. Je Raum legst du in den Raumeinstellungen die **Rollläden** (Cover-Entitäten) und
+optional die **Fassadenrichtung** der Fenster fest (0 = Nord, 90 = Ost, 180 = Süd, 270 = West).
+Alle Räume mit Rollläden bekommen die Entitäten *Rollladenautomatik*, *Sonne für Rollläden nutzen*,
+*Rollläden schließen unter*, *Rollläden öffnen über*, *Rollladenposition wenn geschlossen*,
+*Rollläden Abend*, *Rollläden Morgen* und den Sensor *Rollläden* (Wunsch, Grund, Ruhezeit).
+
+- **Hauptschalter:** *Rollladensteuerung* (Standard **aus**). Solange er aus ist, rechnet
+  HeatConductor weiter und zeigt im Sensor und im Panel, was passieren würde, fährt aber nichts.
+- **Frost am Tag:** Liegt die geglättete Außentemperatur unter *Schließen unter* (Standard 0 °C),
+  schließen die Rollläden, über *Öffnen über* (Standard 3 °C) öffnen sie wieder, dazwischen bleibt
+  der letzte Wunsch. *Position wenn geschlossen* (Standard 0 %) lässt z. B. mit 10 % einen
+  Lüftungsspalt.
+- **Wind:** Ist in den nächsten 12 h Wind ab 30 km/h vorhergesagt (Wetter-Entität unter
+  *Zentrale Entitäten*), steigen beide Grenzen um 1,5 K.
+- **Abends vorausschauend:** Zur *Abend*-Zeit (Standard 20:00) oder schon in der Dämmerung schließen
+  die Rollläden, wenn die Vorhersage bis zum nächsten Morgen unter die Schließgrenze fällt (ohne
+  Vorhersage zählt die aktuelle Außentemperatur). Danach ist **Ruhezeit** bis zur *Morgen*-Zeit
+  (Standard 07:00): nichts fährt, egal wie sich die Temperatur entwickelt. Dauert die Nacht laut
+  Nachtabsenkung länger, endet die Ruhezeit später. Rollläden, die abends offen waren und kein Frost
+  erwartet wird, bleiben die Nacht über offen. Die Dämmerung startet die Ruhezeit nur früher, wenn
+  Frost erwartet wird. Das abendliche Schließen wird höchstens 1 h nach der Abendzeit nachgeholt,
+  nie tief in der Nacht (z. B. nach einem Neustart).
+- **Sonne nutzen:** Scheint die Sonne auf die Fassade (Höhe ab 10°, höchstens 70° neben der
+  Fassadenrichtung, bei eingerichteter PV mindestens 30 % der Spitzenleistung), bleiben oder werden
+  die Rollläden auch bei Frost offen; die Solarwärme überwiegt die Dämmung. Der Zustand muss 10 min
+  stabil sein. Geht die Sonne, schließen sie bei anhaltendem Frost wieder. Je Raum mit
+  *Sonne für Rollläden nutzen* abschaltbar.
+- **Nur zurückgeben, was wir genommen haben:** HeatConductor merkt sich die Position vor dem
+  Schließen und fährt dorthin zurück. War ein Rollladen schon (fast) zu, wird er nie automatisch
+  geöffnet.
+- **Handbedienung gewinnt:** Weicht ein Rollladen nach dem Fahren um mehr als 5 % vom Befehl ab,
+  lässt HeatConductor ihn in Ruhe, bis der Frost vorbei ist.
+- **Fenster offen:** Bei offenem Fenster des Raums wird nie geschlossen.
+- Fehlen die Außentemperatur oder die Position eines Rollladens, wird nichts gefahren. Dieselbe
+  Position wird höchstens alle 10 min befohlen. Covers ohne Positionsunterstützung werden mit
+  `open_cover`/`close_cover` gefahren.
+- Voreinstellungen für neue Räume und die Feinabstimmung (Wind, Sonne) stehen unter
+  *Konfigurieren → Rollläden* und im Panel.
 
 ### Heizkurven-Empfehlung
 

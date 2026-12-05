@@ -93,6 +93,8 @@ def build_state(hass: HomeAssistant, coordinator: HeatConductorCoordinator) -> d
         runtime = (
             coordinator.engine.runtime(room.room_id) if room.kind is RoomKind.REGULATED else None
         )
+        shutter = result.shutter(room.room_id) if result and room.covers else None
+        shutter_runtime = coordinator.engine.shutter_runtime(room.room_id) if room.covers else None
         rooms.append(
             {
                 "room_id": room.room_id,
@@ -113,6 +115,17 @@ def build_state(hass: HomeAssistant, coordinator: HeatConductorCoordinator) -> d
                 "usage_enabled": runtime.usage_enabled if runtime else None,
                 "co_heat_enabled": runtime.co_heat_enabled if runtime else None,
                 "radiators": len(room.climates),
+                "covers": len(room.covers),
+                "shutter": {
+                    "wish": shutter.wish.value,
+                    "reason": shutter.reason.value,
+                    "quiet_until": _jsonable(shutter.quiet_until),
+                    "effective_close_temp": shutter.effective_close_temp,
+                    "enabled": shutter_runtime.enabled if shutter_runtime else None,
+                    "covers": _jsonable([asdict(c) for c in shutter.covers]),
+                }
+                if shutter
+                else None,
                 "in_use": setpoint.room_active if setpoint else None,
                 "temperature_entity": entity_id("sensor", f"{room.room_id}_room_temperature"),
                 "target_entity": entity_id("sensor", f"{room.room_id}_room_target"),

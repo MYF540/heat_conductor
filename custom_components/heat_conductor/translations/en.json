@@ -66,7 +66,8 @@
           "sleep": "Night and sleep",
           "vacation": "Vacation",
           "learning": "Learning and anticipation",
-          "network": "Heat network"
+          "network": "Heat network",
+          "shutters": "Shutters"
         }
       },
       "entities": {
@@ -286,6 +287,34 @@
           "bundle_wait": "If the open heating surface is too small and another room needs heat soon, the start waits this long for it. 0 turns bundling off.",
           "co_heat_max_per_day": "Saves batteries and radio: every co-heat costs two commands per thermostat."
         }
+      },
+      "shutters": {
+        "title": "Shutters",
+        "description": "Shutters close in frost to save heating energy and open again when it is warmer, but only those that were open before. If frost is expected overnight they close in the evening, so nobody is woken by moving shutters. The values here are the initial values of rooms and the tuning; close and open temperature, position and times are adjusted per room. HeatConductor only moves covers while the switch \"Shutter control\" is on.",
+        "data": {
+          "shutter_evening": "Evening (initial value)",
+          "shutter_morning": "Morning (initial value)",
+          "shutter_close_temp": "Close below (initial value)",
+          "shutter_open_temp": "Open above (initial value)",
+          "shutter_close_position": "Position when closed (initial value)",
+          "shutter_wind_threshold": "Wind limit",
+          "shutter_wind_offset": "Wind offset",
+          "shutter_sun_min_elevation": "Minimum sun elevation",
+          "shutter_sun_tolerance": "Facade tolerance",
+          "shutter_sun_min_ratio": "Minimum sun strength (PV)"
+        },
+        "data_description": {
+          "shutter_evening": "Closing against expected frost happens from this time, or at dusk. Initial value of new rooms.",
+          "shutter_morning": "The quiet period ends then, later if the night lasts longer. Initial value of new rooms.",
+          "shutter_close_temp": "Smoothed outdoor temperature below which shutters close.",
+          "shutter_open_temp": "Above this they open again; in between the last wish stays.",
+          "shutter_close_position": "0 % = fully closed, 10 % leaves a ventilation slit.",
+          "shutter_wind_threshold": "Forecast wind of the next 12 h from which the thresholds are raised.",
+          "shutter_wind_offset": "Added to the close and open temperature in wind.",
+          "shutter_sun_min_elevation": "Below this elevation the sun does not count as solar gain.",
+          "shutter_sun_tolerance": "Maximum angle between sun and facade direction.",
+          "shutter_sun_min_ratio": "Share of the PV peak power; only used if PV power is configured."
+        }
       }
     },
     "error": {
@@ -314,7 +343,9 @@
             "usage_entities": "Devices for usage detection",
             "compensation": "Correct with room sensor",
             "solar_gain": "Room with large solar gains",
-            "curve_reference": "Consider for the heating curve suggestion"
+            "curve_reference": "Consider for the heating curve suggestion",
+            "covers": "Shutters",
+            "facade_azimuth": "Facade direction"
           },
           "data_description": {
             "climates": "Climate entities of the room; their target temperature is used.",
@@ -325,7 +356,9 @@
             "usage_entities": "TV, PC, presence sensor and the like. While one of them is on, the room counts as in use and is heated to comfort, otherwise to eco.",
             "compensation": "Adjusts the thermostat setpoint by the difference between thermostat and room sensor.",
             "solar_gain": "Uses the PV power as a sun proxy.",
-            "curve_reference": "Off for rooms whose heat demand should not set the curve, e.g. a conservatory with a large glass area."
+            "curve_reference": "Off for rooms whose heat demand should not set the curve, e.g. a conservatory with a large glass area.",
+            "covers": "Cover entities of this room. They close in frost and open again, see options \"Shutters\".",
+            "facade_azimuth": "Compass direction the windows face (0 = north, 90 = east, 180 = south, 270 = west). Without it the sun counts from any direction."
           }
         },
         "reconfigure": {
@@ -342,14 +375,18 @@
             "usage_entities": "Devices for usage detection",
             "compensation": "Correct with room sensor",
             "solar_gain": "Room with large solar gains",
-            "curve_reference": "Consider for the heating curve suggestion"
+            "curve_reference": "Consider for the heating curve suggestion",
+            "covers": "Shutters",
+            "facade_azimuth": "Facade direction"
           },
           "data_description": {
             "schedule": "Schedule helper: on = comfort, off = eco. Without a schedule the room uses comfort.",
             "usage_entities": "TV, PC, presence sensor and the like. While one of them is on, the room counts as in use and is heated to comfort, otherwise to eco.",
             "compensation": "Adjusts the thermostat setpoint by the difference between thermostat and room sensor.",
             "solar_gain": "Uses the PV power as a sun proxy.",
-            "curve_reference": "Off for rooms whose heat demand should not set the curve, e.g. a conservatory with a large glass area."
+            "curve_reference": "Off for rooms whose heat demand should not set the curve, e.g. a conservatory with a large glass area.",
+            "covers": "Cover entities of this room. They close in frost and open again, see options \"Shutters\".",
+            "facade_azimuth": "Compass direction the windows face (0 = north, 90 = east, 180 = south, 270 = west). Without it the sun counts from any direction."
           }
         }
       },
@@ -543,6 +580,14 @@
       },
       "boiler_spread": {
         "name": "Boiler spread"
+      },
+      "shutter": {
+        "name": "Shutters",
+        "state": {
+          "open": "Open",
+          "closed": "Closed",
+          "hold": "Unchanged"
+        }
       }
     },
     "switch": {
@@ -566,6 +611,15 @@
       },
       "co_heating": {
         "name": "Co-heating"
+      },
+      "shutter_control": {
+        "name": "Shutter control"
+      },
+      "shutter_automation": {
+        "name": "Shutter automation"
+      },
+      "shutter_use_sun": {
+        "name": "Use sun for shutters"
       }
     },
     "climate": {
@@ -579,6 +633,23 @@
       },
       "eco_temperature": {
         "name": "Eco temperature"
+      },
+      "shutter_close_temperature": {
+        "name": "Shutters close below"
+      },
+      "shutter_open_temperature": {
+        "name": "Shutters open above"
+      },
+      "shutter_close_position": {
+        "name": "Shutter position when closed"
+      }
+    },
+    "time": {
+      "shutter_evening": {
+        "name": "Shutters evening"
+      },
+      "shutter_morning": {
+        "name": "Shutters morning"
       }
     }
   },
