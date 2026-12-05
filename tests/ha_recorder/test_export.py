@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 )
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
+from custom_components.heat_conductor.export import async_register_export_view
 from tests.ha.conftest import OUTDOOR, set_inputs
 
 URL = "/api/heat_conductor/export"
@@ -26,6 +27,9 @@ URL = "/api/heat_conductor/export"
 async def _client(hass: HomeAssistant, hass_client: ClientSessionGenerator, *token: str) -> Any:
     """Authenticated client (the HTTP server is not part of the default test hass)."""
     assert await async_setup_component(hass, "http", {})
+    # Register the view before the test client starts: the client freezes the router,
+    # unlike Home Assistant itself, which allows late registration.
+    async_register_export_view(hass)
     return await hass_client(*token)
 
 
