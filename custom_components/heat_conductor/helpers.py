@@ -9,15 +9,18 @@ import logging
 from typing import Any
 
 import aiohttp
+from homeassistant.const import UnitOfSpeed
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import SpeedConverter
 
 from .const import DOMAIN, ISSUE_DELAY
 from .core.engine import EngineResult
 from .core.models import BoilerState, Reason
+from .core.shutters import ForecastPoint
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,8 +58,8 @@ async def async_send_heartbeat(hass: HomeAssistant, url: str, armed: bool) -> bo
 
 async def async_fetch_forecast(
     hass: HomeAssistant, weather_entity: str, now: datetime
-) -> tuple[float | None, float | None]:
-    """Mean forecast temperature of the next 6 and 12 hours."""
+) -> tuple[float | None, float | None, tuple[ForecastPoint, ...]]:
+    """Mean forecast temperature of the next 6 and 12 hours and all forecast points."""
     for forecast_type in ("hourly", "twice_daily"):
         try:
             response: Any = await hass.services.async_call(
@@ -73,14 +76,38 @@ async def async_fetch_forecast(
             continue
         forecast = ((response or {}).get(weather_entity) or {}).get("forecast") or []
         points: list[tuple[datetime, float]] = []
+        full: list[ForecastPoint] = []
+        wind_unit = _wind_unit(hass, weather_entity)
         for item in forecast:
             when = dt_util.parse_datetime(str(item.get("datetime", "")))
+            if when is None:
+                continue
             temperature = item.get("temperature")
-            if when is not None and isinstance(temperature, (int, float)):
-                points.append((when, float(temperature)))
+            temperature = float(temperature) if isinstance(temperature, (int, float)) else None
+            wind = _wind_kmh(item.get("wind_speed"), wind_unit)
+            if temperature is not None:
+                points.append((when, temperature))
+            if temperature is not None or wind is not None:
+                full.append(ForecastPoint(dt_util.as_local(when), temperature, wind))
         if points:
-            return _mean_until(points, now, 6), _mean_until(points, now, 12)
-    return None, None
+            return _mean_until(points, now, 6), _mean_until(points, now, 12), tuple(full)
+    return None, None, ()
+
+
+def _wind_unit(hass: HomeAssistant, weather_entity: str) -> str:
+    state = hass.states.get(weather_entity)
+    unit = state.attributes.get("wind_speed_unit") if state else None
+    return unit if isinstance(unit, str) and unit else UnitOfSpeed.KILOMETERS_PER_HOUR
+
+
+def _wind_kmh(value: Any, unit: str) -> float | None:
+    """Wind speed in km/h; the forecast uses the unit of the weather entity."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return SpeedConverter.convert(float(value), unit, UnitOfSpeed.KILOMETERS_PER_HOUR)
+    except HomeAssistantError:
+        return float(value)
 
 
 def _mean_until(points: list[tuple[datetime, float]], now: datetime, hours: int) -> float | None:

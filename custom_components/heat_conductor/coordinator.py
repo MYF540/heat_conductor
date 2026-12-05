@@ -9,8 +9,15 @@ import logging
 from typing import Any
 
 from homeassistant.components.climate import HVACMode
+from homeassistant.components.cover import ATTR_POSITION, CoverEntityFeature
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, SERVICE_TURN_OFF, SERVICE_TURN_ON
+from homeassistant.const import (
+    ATTR_ENTITY_ID,
+    ATTR_SUPPORTED_FEATURES,
+    ATTR_TEMPERATURE,
+    SERVICE_TURN_OFF,
+    SERVICE_TURN_ON,
+)
 from homeassistant.core import (
     CALLBACK_TYPE,
     Event,
@@ -39,6 +46,7 @@ from .core.energy import EnergyParams
 from .core.engine import EngineResult, HeatingEngine
 from .core.models import ControlParams, OperatingMode
 from .core.setpoint import SetpointParams, TrvCommand
+from .core.shutters import ForecastPoint, ShutterCommand
 from .core.sleep import SleepParams
 from .helpers import IssueTracker, async_fetch_forecast, async_send_heartbeat, control_now
 from .inputs import ControlState, EntityConfig, InputReader, RoomConfig, build_snapshot
@@ -47,6 +55,7 @@ from .params import (
     energy_params,
     network_params,
     setpoint_params,
+    shutter_params,
     sleep_params,
     solar_reference,
     vacation_params,
@@ -69,6 +78,7 @@ class Settings:
     room_control_enabled: bool = False
     learned_schedule_enabled: bool = False
     network_enabled: bool = False
+    shutter_control_enabled: bool = False
     vacation_start: datetime | None = None
     vacation_end: datetime | None = None
     vacation_temp: float | None = None
@@ -88,6 +98,7 @@ class Settings:
             "room_control_enabled": self.room_control_enabled,
             "learned_schedule_enabled": self.learned_schedule_enabled,
             "network_enabled": self.network_enabled,
+            "shutter_control_enabled": self.shutter_control_enabled,
             "vacation_start": _iso(self.vacation_start),
             "vacation_end": _iso(self.vacation_end),
             "vacation_temp": self.vacation_temp,
@@ -104,6 +115,7 @@ class Settings:
         self.room_control_enabled = bool(data.get("room_control_enabled", False))
         self.learned_schedule_enabled = bool(data.get("learned_schedule_enabled", False))
         self.network_enabled = bool(data.get("network_enabled", False))
+        self.shutter_control_enabled = bool(data.get("shutter_control_enabled", False))
         self.vacation_start = _parse(data.get("vacation_start"))
         self.vacation_end = _parse(data.get("vacation_end"))
         temp = data.get("vacation_temp")
@@ -136,12 +148,14 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
             vacation_params(self._options),
             sleep_params(self._options),
             network_params(self._options),
+            shutter_params(self._options),
         )
         self.settings = Settings()
         self.changelog: list[dict[str, Any]] = []
         self.watchdog_ok_at: datetime | None = None
         self.forecast_6h: float | None = None
         self.forecast_12h: float | None = None
+        self.forecast_points: tuple[ForecastPoint, ...] = ()
 
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}"
@@ -153,6 +167,7 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
         self._last_heartbeat: datetime | None = None
         self._last_forecast: datetime | None = None
         self._trv_lock = asyncio.Lock()
+        self._cover_lock = asyncio.Lock()
 
     # -- configuration shortcuts ---------------------------------------------
 
@@ -272,6 +287,7 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
             vacation_params(new),
             sleep_params(new),
             network_params(new),
+            shutter_params(new),
         )
         self.hass.async_create_task(self.async_request_refresh())
         return True
@@ -306,6 +322,28 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
     async def async_set_network(self, enabled: bool) -> None:
         """Let releases heat other rooms along and use the residual heat."""
         self.settings.network_enabled = enabled
+        await self._settings_changed()
+
+    async def async_set_shutter_control(self, enabled: bool) -> None:
+        """Let HeatConductor move the shutters."""
+        self.settings.shutter_control_enabled = enabled
+        await self._settings_changed()
+
+    async def async_set_room_shutter(self, room_id: str, key: str, value: float | bool) -> None:
+        """Change a shutter setting of a room.
+
+        Keys: enabled, use_sun (bool), close_temp, open_temp, close_position (°C, %) and
+        evening, morning (minute of day).
+        """
+        runtime = self.engine.shutter_runtime(room_id)
+        if key in ("enabled", "use_sun"):
+            setattr(runtime, key, bool(value))
+        elif key in ("evening", "morning"):
+            setattr(runtime, key, int(value))
+        elif key in ("close_temp", "open_temp", "close_position"):
+            setattr(runtime, key, float(value))
+        else:
+            raise ValueError(key)
         await self._settings_changed()
 
     async def async_set_room_co_heat(self, room_id: str, enabled: bool) -> None:
@@ -413,6 +451,8 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
                 network_enabled=self.settings.network_enabled,
                 forecast_6h=self.forecast_6h,
                 forecast_12h=self.forecast_12h,
+                forecast_points=self.forecast_points,
+                shutter_control_enabled=self.settings.shutter_control_enabled,
             )
             snapshot = build_snapshot(
                 self.entities, InputReader(self.hass.states.get), now, control
@@ -429,6 +469,12 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
         if result.trv_commands:
             self.config_entry.async_create_background_task(
                 self.hass, self._async_write_trvs(result.trv_commands), f"{DOMAIN}_trv_writes"
+            )
+        if result.shutter_commands:
+            self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_move_covers(result.shutter_commands),
+                f"{DOMAIN}_shutter_moves",
             )
         self._schedule_heartbeat(now)
         watchdog_problem = bool(
@@ -503,6 +549,26 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
                             state.last_written = None
                             state.last_write_at = None
 
+    async def _async_move_covers(self, commands: tuple[ShutterCommand, ...]) -> None:
+        async with self._cover_lock:
+            for command in commands:
+                service, data = self._cover_service(command)
+                try:
+                    await self.hass.services.async_call(
+                        "cover", service, {ATTR_ENTITY_ID: command.entity_id, **data}, blocking=True
+                    )
+                    _LOGGER.debug("Cover %s: %s %s", command.entity_id, service, data or "")
+                except HomeAssistantError as err:
+                    _LOGGER.warning("Could not move cover %s: %s", command.entity_id, err)
+
+    def _cover_service(self, command: ShutterCommand) -> tuple[str, dict[str, Any]]:
+        """Service for a command: set_cover_position if the cover supports it."""
+        state = self.hass.states.get(command.entity_id)
+        features = state.attributes.get(ATTR_SUPPORTED_FEATURES, 0) if state else 0
+        if isinstance(features, int) and features & CoverEntityFeature.SET_POSITION:
+            return "set_cover_position", {ATTR_POSITION: round(command.position)}
+        return ("open_cover" if command.position >= 50 else "close_cover"), {}
+
     def _schedule_heartbeat(self, now: datetime) -> None:
         url = self.entities.watchdog_url
         if url is None:
@@ -520,16 +586,18 @@ class HeatConductorCoordinator(DataUpdateCoordinator[EngineResult]):
 
     def _schedule_forecast(self, now: datetime) -> None:
         weather = self.entities.weather
-        if weather is None or not self.params.use_forecast:
+        if weather is None or not (self.params.use_forecast or self.entities.has_covers):
             return
         if self._last_forecast is not None and now - self._last_forecast < FORECAST_INTERVAL:
             return
         self._last_forecast = now
 
         async def _fetch() -> None:
-            self.forecast_6h, self.forecast_12h = await async_fetch_forecast(
-                self.hass, weather, control_now()
-            )
+            (
+                self.forecast_6h,
+                self.forecast_12h,
+                self.forecast_points,
+            ) = await async_fetch_forecast(self.hass, weather, control_now())
 
         self.config_entry.async_create_background_task(self.hass, _fetch(), f"{DOMAIN}_forecast")
 

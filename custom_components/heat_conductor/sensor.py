@@ -28,6 +28,7 @@ from .coordinator import HeatConductorConfigEntry, HeatConductorCoordinator, Roo
 from .core.demand import RoomDemand
 from .core.engine import EngineResult
 from .core.models import BoilerState, Reason, RoomKind, RoomStatus
+from .core.shutters import ShutterWish
 from .entity import HeatConductorEntity, RoomEntity
 
 
@@ -340,6 +341,10 @@ async def async_setup_entry(
         CentralSensor(coordinator, d) for d in CENTRAL_SENSORS if d.exists_fn(coordinator)
     )
     for room in coordinator.rooms:
+        if room.covers:
+            async_add_entities(
+                [RoomShutterSensor(coordinator, room)], config_subentry_id=room.room_id
+            )
         if room.kind is RoomKind.REGULATED:
             async_add_entities(
                 [
@@ -473,3 +478,52 @@ class RoomLearningSensor(RoomEntity, SensorEntity):
         """Sample count and spread."""
         stat = self._stat()
         return {"samples": stat.count, "std": round(stat.std, 3) if stat.count > 1 else None}
+
+
+class RoomShutterSensor(RoomEntity, SensorEntity):
+    """What the shutters of a room should do, and why (planned while control is off)."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [w.value for w in ShutterWish]
+
+    def __init__(self, coordinator: HeatConductorCoordinator, room: RoomConfig) -> None:
+        super().__init__(coordinator, room, "shutter")
+
+    @property
+    def available(self) -> bool:
+        """Available once the shutters have been evaluated."""
+        return super().available and self._decision is not None
+
+    @property
+    def _decision(self):  # type: ignore[no-untyped-def]
+        return self.coordinator.data.shutter(self.room.room_id) if self.coordinator.data else None
+
+    @property
+    def native_value(self) -> str | None:
+        """The wish: open, closed or hold."""
+        decision = self._decision
+        return decision.wish.value if decision else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Reason, quiet period, effective threshold and the covers."""
+        decision = self._decision
+        if decision is None:
+            return None
+        return {
+            "reason": decision.reason.value,
+            "quiet_until": decision.quiet_until.isoformat() if decision.quiet_until else None,
+            "effective_close_temperature": _round(decision.effective_close_temp),
+            "control_active": self.coordinator.settings.shutter_control_enabled,
+            "covers": [
+                {
+                    "entity_id": c.entity_id,
+                    "reason": c.reason.value,
+                    "position": c.position,
+                    "closed_by_us": c.closed_by_us,
+                    "saved_position": c.saved_position,
+                    "target": c.target,
+                }
+                for c in decision.covers
+            ],
+        }

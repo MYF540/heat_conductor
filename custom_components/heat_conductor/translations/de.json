@@ -66,7 +66,8 @@
           "sleep": "Nacht und Schlaf",
           "vacation": "Urlaub",
           "learning": "Lernen und Vorausschau",
-          "network": "Wärmeverbund"
+          "network": "Wärmeverbund",
+          "shutters": "Rollläden"
         }
       },
       "entities": {
@@ -290,6 +291,34 @@
           "bundle_wait": "Reicht die offene Heizfläche nicht und braucht ein weiterer Raum bald Wärme, wartet der Start so lange auf ihn. 0 schaltet das Bündeln aus.",
           "co_heat_max_per_day": "Schont Batterien und Funk: jedes Mitheizen kostet zwei Befehle je Thermostat."
         }
+      },
+      "shutters": {
+        "title": "Rollläden",
+        "description": "Rollläden schließen bei Frost, um Heizenergie zu sparen, und öffnen wieder, wenn es wärmer ist, aber nur die, die vorher offen waren. Ist nachts Frost zu erwarten, schließen sie schon abends, damit niemand von fahrenden Rollläden geweckt wird. Die Werte hier sind Anfangswerte der Räume und die Feinabstimmung; Schließ- und Öffnungstemperatur, Position und Zeiten stellst du je Raum ein. HeatConductor fährt Rollläden nur, solange der Schalter „Rollladensteuerung“ an ist.",
+        "data": {
+          "shutter_evening": "Abend (Anfangswert)",
+          "shutter_morning": "Morgen (Anfangswert)",
+          "shutter_close_temp": "Schließen unter (Anfangswert)",
+          "shutter_open_temp": "Öffnen über (Anfangswert)",
+          "shutter_close_position": "Position wenn geschlossen (Anfangswert)",
+          "shutter_wind_threshold": "Windgrenze",
+          "shutter_wind_offset": "Zuschlag bei Wind",
+          "shutter_sun_min_elevation": "Mindest-Sonnenhöhe",
+          "shutter_sun_tolerance": "Fassaden-Toleranz",
+          "shutter_sun_min_ratio": "Mindest-Sonnenstärke (PV)"
+        },
+        "data_description": {
+          "shutter_evening": "Ab dieser Uhrzeit oder in der Dämmerung wird gegen erwarteten Frost geschlossen. Anfangswert neuer Räume.",
+          "shutter_morning": "Dann endet die Ruhezeit, später, wenn die Nacht länger dauert. Anfangswert neuer Räume.",
+          "shutter_close_temp": "Geglättete Außentemperatur, unter der die Rollläden schließen.",
+          "shutter_open_temp": "Darüber öffnen sie wieder; dazwischen bleibt der letzte Wunsch bestehen.",
+          "shutter_close_position": "0 % = ganz zu, 10 % lässt einen Lüftungsspalt.",
+          "shutter_wind_threshold": "Vorhergesagter Wind der nächsten 12 h, ab dem die Grenzen steigen.",
+          "shutter_wind_offset": "Wird bei Wind auf Schließ- und Öffnungstemperatur addiert.",
+          "shutter_sun_min_elevation": "Unter dieser Sonnenhöhe zählt die Sonne nicht als Wärmegewinn.",
+          "shutter_sun_tolerance": "Größter Winkel zwischen Sonne und Fassadenrichtung.",
+          "shutter_sun_min_ratio": "Anteil der PV-Spitzenleistung; nur wirksam, wenn eine PV-Leistung eingerichtet ist."
+        }
       }
     },
     "error": {
@@ -318,7 +347,9 @@
             "usage_entities": "Geräte für Nutzungserkennung",
             "compensation": "Mit Raumsensor korrigieren",
             "solar_gain": "Raum mit großen Sonnengewinnen",
-            "curve_reference": "Für Heizkurven-Empfehlung berücksichtigen"
+            "curve_reference": "Für Heizkurven-Empfehlung berücksichtigen",
+            "covers": "Rollläden",
+            "facade_azimuth": "Fassadenrichtung"
           },
           "data_description": {
             "climates": "Climate-Entitäten des Raums; deren Solltemperatur wird verwendet.",
@@ -329,7 +360,9 @@
             "usage_entities": "Fernseher, PC, Präsenzmelder o. Ä. Ist eines davon an, gilt der Raum als genutzt und wird auf Komfort geheizt, sonst auf Eco.",
             "compensation": "Passt den Thermostat-Sollwert um die Differenz zwischen Thermostat und Raumsensor an.",
             "solar_gain": "Nutzt die PV-Leistung als Maß für die Sonne.",
-            "curve_reference": "Aus bei Räumen, deren Wärmebedarf die Kurve nicht bestimmen soll, z. B. ein Wintergarten mit großer Glasfläche."
+            "curve_reference": "Aus bei Räumen, deren Wärmebedarf die Kurve nicht bestimmen soll, z. B. ein Wintergarten mit großer Glasfläche.",
+            "covers": "Cover-Entitäten dieses Raums. Sie schließen bei Frost und öffnen wieder, siehe Optionen „Rollläden“.",
+            "facade_azimuth": "Himmelsrichtung der Fenster (0 = Nord, 90 = Ost, 180 = Süd, 270 = West). Ohne Angabe zählt die Sonne aus jeder Richtung."
           }
         },
         "reconfigure": {
@@ -346,14 +379,18 @@
             "usage_entities": "Geräte für Nutzungserkennung",
             "compensation": "Mit Raumsensor korrigieren",
             "solar_gain": "Raum mit großen Sonnengewinnen",
-            "curve_reference": "Für Heizkurven-Empfehlung berücksichtigen"
+            "curve_reference": "Für Heizkurven-Empfehlung berücksichtigen",
+            "covers": "Rollläden",
+            "facade_azimuth": "Fassadenrichtung"
           },
           "data_description": {
             "schedule": "Zeitplan-Helfer: an = Komfort, aus = Eco. Ohne Zeitplan gilt Komfort.",
             "usage_entities": "Fernseher, PC, Präsenzmelder o. Ä. Ist eines davon an, gilt der Raum als genutzt und wird auf Komfort geheizt, sonst auf Eco.",
             "compensation": "Passt den Thermostat-Sollwert um die Differenz zwischen Thermostat und Raumsensor an.",
             "solar_gain": "Nutzt die PV-Leistung als Maß für die Sonne.",
-            "curve_reference": "Aus bei Räumen, deren Wärmebedarf die Kurve nicht bestimmen soll, z. B. ein Wintergarten mit großer Glasfläche."
+            "curve_reference": "Aus bei Räumen, deren Wärmebedarf die Kurve nicht bestimmen soll, z. B. ein Wintergarten mit großer Glasfläche.",
+            "covers": "Cover-Entitäten dieses Raums. Sie schließen bei Frost und öffnen wieder, siehe Optionen „Rollläden“.",
+            "facade_azimuth": "Himmelsrichtung der Fenster (0 = Nord, 90 = Ost, 180 = Süd, 270 = West). Ohne Angabe zählt die Sonne aus jeder Richtung."
           }
         }
       },
@@ -548,6 +585,14 @@
       },
       "boiler_spread": {
         "name": "Spreizung am Kessel"
+      },
+      "shutter": {
+        "name": "Rollläden",
+        "state": {
+          "open": "Auf",
+          "closed": "Zu",
+          "hold": "Unverändert"
+        }
       }
     },
     "switch": {
@@ -571,6 +616,15 @@
       },
       "co_heating": {
         "name": "Mitheizen"
+      },
+      "shutter_control": {
+        "name": "Rollladensteuerung"
+      },
+      "shutter_automation": {
+        "name": "Rollladenautomatik"
+      },
+      "shutter_use_sun": {
+        "name": "Sonne für Rollläden nutzen"
       }
     },
     "climate": {
@@ -584,6 +638,23 @@
       },
       "eco_temperature": {
         "name": "Eco-Temperatur"
+      },
+      "shutter_close_temperature": {
+        "name": "Rollläden schließen unter"
+      },
+      "shutter_open_temperature": {
+        "name": "Rollläden öffnen über"
+      },
+      "shutter_close_position": {
+        "name": "Rollladenposition wenn geschlossen"
+      }
+    },
+    "time": {
+      "shutter_evening": {
+        "name": "Rollläden Abend"
+      },
+      "shutter_morning": {
+        "name": "Rollläden Morgen"
       }
     }
   },

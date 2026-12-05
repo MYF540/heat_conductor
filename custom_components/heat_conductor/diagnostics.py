@@ -36,6 +36,13 @@ async def async_get_config_entry_diagnostics(
         "rooms": [_jsonable(asdict(room)) for room in coordinator.rooms],
         "settings": _jsonable(asdict(coordinator.settings)),
         "params": _jsonable(asdict(coordinator.params)),
+        "shutters": {
+            "control_enabled": coordinator.settings.shutter_control_enabled,
+            "decisions": [_jsonable(asdict(d)) for d in coordinator.data.shutters]
+            if coordinator.data
+            else [],
+            "forecast_points": len(coordinator.forecast_points),
+        },
         "engine_state": coordinator.engine.to_dict(),
         "last_result": _jsonable(asdict(coordinator.data)) if coordinator.data else None,
         "inputs": {

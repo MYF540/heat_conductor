@@ -567,3 +567,57 @@ mit und ohne Wärmeverbund.
 ### 13.6 Spätere Ergänzung
 
 - Ankunft über die Entfernung (Proximity).
+
+## 14. Erweiterung: Rollladensteuerung
+
+> Status: umgesetzt (Kern `core/shutters.py`, Anbindung im Home-Assistant-Teil).
+
+### 14.1 Ziel
+
+Rollläden je Raum schließen bei Frost, um Heizenergie zu sparen, und öffnen wieder, wenn es wärmer
+ist, aber nur die, die vorher offen waren. Wird nachts Frost erwartet, schließen sie schon abends,
+damit niemand von fahrenden Rollläden geweckt wird.
+
+### 14.2 Regeln (je Raum und Cover)
+
+Begriffe: Schließgrenze (Standard 0 °C), Öffnungsgrenze (3 °C, Hysterese), Abend (20:00), Morgen
+(07:00), Position wenn geschlossen (0 %).
+
+1. **Frost am Tag:** geglättete Außentemperatur (eigener Glätter, 30 min) unter der Schließgrenze →
+   zu, über der Öffnungsgrenze → auf, dazwischen bleibt der Wunsch.
+2. **Wind:** Maximum des vorhergesagten Winds der nächsten 12 h ≥ 30 km/h → beide Grenzen +1,5 K.
+3. **Abend:** zur Abendzeit oder früher in der Dämmerung (Sonnenhöhe < 0° nach 12 Uhr) → zu, wenn
+   das Vorhersageminimum bis zum nächsten Morgen unter der Schließgrenze liegt (ohne Vorhersage: die
+   aktuelle geglättete Außentemperatur). Danach **Ruhezeit** bis Morgen: keine Bewegung. Die
+   Dämmerung startet die Ruhezeit nur früher, wenn Frost erwartet wird. Das abendliche Schließen
+   wird nur bis 1 h nach der Abendzeit gesendet, nie tief in der Nacht (z. B. nach einem Neustart).
+   Offene Rollläden ohne erwarteten Frost bleiben die Nacht über offen.
+4. **Morgen:** Ruhezeit endet zur Morgenzeit, später, wenn der Schlafzustand (`SleepState`) eine
+   längere Nacht meldet (schläft noch, oder Ende später). Danach gelten Regel 1 und 5.
+5. **Sonne nutzen:** Sonnenhöhe ≥ 10° und (keine Fassadenrichtung oder Abweichung ≤ 70°) und (keine
+   PV oder Sonnenstärke ≥ 30 %) → auf, auch bei Frost. Wechsel nur nach 10 min Stabilität; nur am Tag.
+6. **Nur zurückgeben, was wir genommen haben:** Position vor dem Schließen merken; war sie schon
+   ≤ Schließposition + 5, wird nie automatisch geöffnet. Öffnen fährt auf die gemerkte Position.
+7. **Handbedienung gewinnt:** meldet das Cover nach Ablauf (nicht in Bewegung, ≥ 3 min) mehr als 5
+   Abweichung vom Befehl, wird es freigegeben, bis der Wunsch des Raums wieder „auf“ war.
+8. **Fenster offen:** nie schließen, Öffnen bleibt erlaubt.
+9. **Fehlende Daten:** keine Außentemperatur → halten; Position unbekannt → kein Befehl für das
+   Cover; ohne Positionsunterstützung gilt auf = 100, zu = 0 (Dienste `open_cover`/`close_cover`).
+10. **Ratenbegrenzung:** dasselbe Cover höchstens alle 10 min, außer das Ziel ändert sich.
+11. Raumschalter *Rollladenautomatik* aus → keine Befehle (Grund `disabled`).
+12. Hauptschalter *Rollladensteuerung* (Standard aus): aus = es wird gerechnet und angezeigt, aber
+    nichts befohlen und nichts gemerkt.
+
+### 14.3 Umsetzung
+
+- Raum-Untereintrag: `covers` (Cover-Entitäten), `facade_azimuth` (0–359°, optional).
+- Optionen (Gruppe *Rollläden*): `shutter_close_temp`, `shutter_open_temp`, `shutter_close_position`,
+  `shutter_wind_threshold`, `shutter_wind_offset`, `shutter_sun_min_elevation`,
+  `shutter_sun_tolerance`, `shutter_sun_min_ratio` (%), `shutter_evening`, `shutter_morning`
+  (Uhrzeiten). Sie sind Anfangswerte neuer Räume und Feinabstimmung; je Raum einstellbar sind
+  Schließ-/Öffnungstemperatur, Position, Abend, Morgen, Sonne und Automatik.
+- Befehle laufen in einem Hintergrundtask: `cover.set_cover_position`, wenn das Cover
+  `SET_POSITION` unterstützt, sonst Position ≥ 50 → `open_cover`, sonst `close_cover`.
+- Die Vorhersage liefert zusätzlich stündliche Punkte (Temperatur, Wind in km/h, aus der Einheit
+  der Wetter-Entität umgerechnet).
+

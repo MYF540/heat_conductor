@@ -63,6 +63,16 @@ from .const import (
     CONF_RESIDUAL_HEAT,
     CONF_RESIDUAL_MAX,
     CONF_RESIDUAL_USE,
+    CONF_SHUTTER_CLOSE_POSITION,
+    CONF_SHUTTER_CLOSE_TEMP,
+    CONF_SHUTTER_EVENING,
+    CONF_SHUTTER_MORNING,
+    CONF_SHUTTER_OPEN_TEMP,
+    CONF_SHUTTER_SUN_MIN_ELEVATION,
+    CONF_SHUTTER_SUN_MIN_RATIO,
+    CONF_SHUTTER_SUN_TOLERANCE,
+    CONF_SHUTTER_WIND_OFFSET,
+    CONF_SHUTTER_WIND_THRESHOLD,
     CONF_SLEEP_CONFIRM,
     CONF_SOLAR_REFERENCE,
     CONF_STALE_AFTER,
@@ -79,11 +89,14 @@ from .const import (
     CONF_WINDOW_TEMP,
     CONF_WRITE_INTERVAL,
     CONF_Z_FACTOR,
+    DEFAULT_SHUTTER_EVENING,
+    DEFAULT_SHUTTER_MORNING,
 )
 from .core.energy import EnergyParams
 from .core.models import ControlParams
 from .core.network import NetworkParams
 from .core.setpoint import SetpointParams
+from .core.shutters import ShutterParams
 from .core.sleep import SleepParams, parse_time_of_day
 from .core.vacation import VacationParams
 
@@ -195,6 +208,14 @@ PARAMS: tuple[ParamMeta, ...] = (
     _n(CONF_DEFAULT_SINK, "network", None, 1, 20, 0.5),
     _n(CONF_BUNDLE_WAIT, "network", "min", 0, 120, 5),
     _n(CONF_CO_HEAT_MAX_PER_DAY, "network", None, 1, 48, 1),
+    _n(CONF_SHUTTER_CLOSE_TEMP, "shutters", "°C", -10, 10, 0.5),
+    _n(CONF_SHUTTER_OPEN_TEMP, "shutters", "°C", -10, 15, 0.5),
+    _n(CONF_SHUTTER_CLOSE_POSITION, "shutters", "%", 0, 50, 5),
+    _n(CONF_SHUTTER_WIND_THRESHOLD, "shutters", "km/h", 10, 100, 5),
+    _n(CONF_SHUTTER_WIND_OFFSET, "shutters", "K", 0, 5, 0.5),
+    _n(CONF_SHUTTER_SUN_MIN_ELEVATION, "shutters", "°", 0, 45, 1),
+    _n(CONF_SHUTTER_SUN_TOLERANCE, "shutters", "°", 10, 120, 5),
+    _n(CONF_SHUTTER_SUN_MIN_RATIO, "shutters", "%", 0, 100, 5),
 )
 PARAMS_BY_KEY: dict[str, ParamMeta] = {meta.key: meta for meta in PARAMS}
 GROUPS: tuple[str, ...] = tuple(dict.fromkeys(meta.group for meta in PARAMS))
@@ -349,3 +370,26 @@ def network_params(options: dict[str, Any]) -> NetworkParams:
 def solar_reference(options: dict[str, Any]) -> float:
     """Peak PV power used as reference for the sun proxy."""
     return float(_value(options, CONF_SOLAR_REFERENCE))
+
+
+def shutter_params(options: dict[str, Any]) -> ShutterParams:
+    """Shutter control: defaults of new rooms and tuning."""
+
+    def f(key: str) -> float:
+        return float(_value(options, key))
+
+    evening = parse_time_of_day(options.get(CONF_SHUTTER_EVENING) or DEFAULT_SHUTTER_EVENING)
+    morning = parse_time_of_day(options.get(CONF_SHUTTER_MORNING) or DEFAULT_SHUTTER_MORNING)
+    default = ShutterParams()
+    return ShutterParams(
+        default_close_temp=f(CONF_SHUTTER_CLOSE_TEMP),
+        default_open_temp=f(CONF_SHUTTER_OPEN_TEMP),
+        default_evening=default.default_evening if evening is None else evening,
+        default_morning=default.default_morning if morning is None else morning,
+        default_close_position=f(CONF_SHUTTER_CLOSE_POSITION),
+        wind_threshold=f(CONF_SHUTTER_WIND_THRESHOLD),
+        wind_offset=f(CONF_SHUTTER_WIND_OFFSET),
+        sun_min_elevation=f(CONF_SHUTTER_SUN_MIN_ELEVATION),
+        sun_azimuth_tolerance=f(CONF_SHUTTER_SUN_TOLERANCE),
+        sun_min_ratio=f(CONF_SHUTTER_SUN_MIN_RATIO) / 100,
+    )
